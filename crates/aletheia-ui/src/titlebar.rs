@@ -25,7 +25,7 @@ pub struct Titlebar {
     pub toggle_sidebar_button: IconButton,
     /// Document icon: show/hide the notes list (Ctrl+2).
     pub toggle_notelist_button: IconButton,
-    /// Magnifier: opens the note search (Ctrl+F).
+    /// Magnifier: searches all notes (Ctrl+Shift+F).
     pub search_button: IconButton,
     /// Eye: flips between reading and editing the open note (Ctrl+E).
     pub mode_button: IconButton,
@@ -76,7 +76,7 @@ impl Titlebar {
 
         let search_button = IconButton::with_size(IconName::Search, 15);
         search_button.set_css_classes(&["al-titlebar-icon-button"]);
-        search_button.set_tooltip("Search notes (Ctrl+F)");
+        search_button.set_tooltip("Search all notes (Ctrl+Shift+F)");
         icon_row.append(&search_button.widget);
         let mode_button = IconButton::with_size(IconName::Eye, 15);
         mode_button.set_css_classes(&["al-titlebar-icon-button"]);

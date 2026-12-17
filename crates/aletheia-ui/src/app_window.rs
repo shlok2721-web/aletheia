@@ -396,15 +396,22 @@ impl AppWindow {
             titlebar.search_button.connect_clicked(move |_| f());
         }
         {
-            let f = open_search.clone();
-            editor.connect_search_requested(move || f());
+            let editor_for_callback = editor.clone();
+            editor.connect_search_requested(move || editor_for_callback.focus_note_search());
+        }
+        {
+            let action = gio::SimpleAction::new("find-in-note", None);
+            let editor = editor.clone();
+            action.connect_activate(move |_, _| editor.focus_note_search());
+            window.add_action(&action);
+            app.set_accels_for_action("win.find-in-note", &["<Ctrl>F"]);
         }
         {
             let action = gio::SimpleAction::new("search", None);
             let f = open_search.clone();
             action.connect_activate(move |_, _| f());
             window.add_action(&action);
-            app.set_accels_for_action("win.search", &["<Ctrl>F"]);
+            app.set_accels_for_action("win.search", &["<Ctrl><Shift>F"]);
         }
 
         // --- read / edit mode, fullscreen -------------------------------------------

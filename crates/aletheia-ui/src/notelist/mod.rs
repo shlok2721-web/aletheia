@@ -106,7 +106,7 @@ impl NoteList {
         header.append(&titles);
 
         let search_btn = IconButton::with_size(IconName::Search, 14);
-        search_btn.set_tooltip("Search notes (Ctrl+F)");
+        search_btn.set_tooltip("Search all notes (Ctrl+Shift+F)");
         let sort_btn = IconButton::with_size(IconName::SortLeft, 14);
         sort_btn.set_tooltip("Sorted by recently updated — click to change");
         let add_btn = IconButton::with_size(IconName::Plus, 14);

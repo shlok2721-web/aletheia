@@ -8,8 +8,8 @@
 //! * pin / favourite / tag / info controls above the title;
 //! * `Enter` inside a list continues it (`- `, `1. `, `- [ ] `); `Enter` on
 //!   an empty item ends the list;
-//! * `Ctrl+B / I / U / K` formatting shortcuts, toolbar buttons that toggle
-//!   (not just insert) and light up for the formatting at the caret;
+//! * keyboard shortcuts for common formatting and editing actions;
+//! * current-note find with highlighted matches in source and preview;
 //! * links in the rendered view are clickable.
 
 mod format;
@@ -23,6 +23,7 @@ use aletheia_icons::IconName;
 use aletheia_render_gtk::{MarkdownBuffer, Theme};
 use format::{heading_level, inside_delimited, parse_list_prefix};
 use gtk::prelude::*;
+use gio::prelude::*;
 use gtk::{
     Align, Box as GtkBox, Entry, Label, Orientation, ScrolledWindow, Stack, TextBuffer, TextView,
 };
@@ -54,6 +55,15 @@ struct Inner {
     preview: MarkdownBuffer,
     toolbar: Toolbar,
     toolbar_scroller: ScrolledWindow,
+    find_row: GtkBox,
+    find_entry: gtk::SearchEntry,
+    find_count: Label,
+    search_matches: RefCell<Vec<(i32, i32)>>,
+    active_search_match: Cell<usize>,
+    source_search_tag: gtk::TextTag,
+    source_active_search_tag: gtk::TextTag,
+    preview_search_tag: gtk::TextTag,
+    preview_active_search_tag: gtk::TextTag,
     current_note: RefCell<Option<NoteId>>,
     autosave_source: RefCell<Option<glib::SourceId>>,
     /// Guards against the programmatic `source_buffer.set_text(...)` done
@@ -88,6 +98,21 @@ fn popover_for(parent: &gtk::Button) -> gtk::Popover {
     popover
 }
 
+fn add_search_tags(buffer: &TextBuffer, name: &str) -> (gtk::TextTag, gtk::TextTag) {
+    let table = buffer.tag_table();
+    let matches = gtk::TextTag::builder()
+        .name(format!("{name}-match"))
+        .background("#5a4a25")
+        .build();
+    let active = gtk::TextTag::builder()
+        .name(format!("{name}-active"))
+        .background("#a56c1c")
+        .build();
+    table.add(&matches);
+    table.add(&active);
+    (matches, active)
+}
+
 impl EditorPane {
     pub fn new(state: &SharedState) -> Self {
         let widget = GtkBox::new(Orientation::Vertical, 0);
@@ -119,7 +144,7 @@ impl EditorPane {
         top_row.append(&view_mode_pill);
 
         let search_btn = header_icon(IconName::Search);
-        search_btn.set_tooltip("Search notes (Ctrl+F)");
+        search_btn.set_tooltip("Find in this note (Ctrl+F)");
         let tag_btn = header_icon(IconName::Tag);
         tag_btn.set_tooltip("Add a tag");
         let pin_btn = header_icon(IconName::Pin);
@@ -155,6 +180,29 @@ impl EditorPane {
         header.append(&tags_row);
         widget.append(&header);
 
+        // Find results inside the currently open note.
+        let find_row = GtkBox::new(Orientation::Horizontal, 6);
+        find_row.add_css_class("al-editor-search-row");
+        let find_entry = gtk::SearchEntry::new();
+        find_entry.set_hexpand(true);
+        find_entry.set_placeholder_text(Some("Find in this note…"));
+        find_entry.add_css_class("al-search-entry");
+        find_row.append(&find_entry);
+        let find_count = Label::new(Some("No matches"));
+        find_count.add_css_class("al-editor-search-count");
+        find_row.append(&find_count);
+        let find_previous = gtk::Button::with_label("↑");
+        find_previous.set_tooltip_text(Some("Previous match (Shift+Enter)"));
+        find_row.append(&find_previous);
+        let find_next = gtk::Button::with_label("↓");
+        find_next.set_tooltip_text(Some("Next match (Enter)"));
+        find_row.append(&find_next);
+        let find_close = gtk::Button::with_label("×");
+        find_close.set_tooltip_text(Some("Close find (Esc)"));
+        find_row.append(&find_close);
+        find_row.set_visible(false);
+        widget.append(&find_row);
+
         let sep = gtk::Separator::new(Orientation::Horizontal);
         sep.add_css_class("al-toolbar-separator");
         widget.append(&sep);
@@ -162,6 +210,8 @@ impl EditorPane {
         // --- body: stack of [source] / [preview] / [empty state] ----------
         let source_buffer = TextBuffer::new(None);
         source_buffer.set_enable_undo(true);
+        let (source_search_tag, source_active_search_tag) =
+            add_search_tags(&source_buffer, "al-source-find");
         let source_view = TextView::builder()
             .buffer(&source_buffer)
             .wrap_mode(gtk::WrapMode::WordChar)
@@ -178,6 +228,8 @@ impl EditorPane {
             .build();
 
         let preview = MarkdownBuffer::new(Theme::dark());
+        let (preview_search_tag, preview_active_search_tag) =
+            add_search_tags(preview.buffer(), "al-preview-find");
         let preview_view = TextView::builder()
             .buffer(preview.buffer())
             .editable(false)
@@ -253,6 +305,15 @@ impl EditorPane {
                 preview,
                 toolbar,
                 toolbar_scroller,
+                find_row,
+                find_entry,
+                find_count,
+                search_matches: RefCell::new(Vec::new()),
+                active_search_match: Cell::new(0),
+                source_search_tag,
+                source_active_search_tag,
+                preview_search_tag,
+                preview_active_search_tag,
                 current_note: RefCell::new(None),
                 autosave_source: RefCell::new(None),
                 suppress_change_handler: Cell::new(false),
@@ -263,11 +324,24 @@ impl EditorPane {
             }),
         };
 
+        // The renderer needs the concrete TextView to attach table/image
+        // widgets to GtkTextBuffer child anchors.
+        this.inner.preview.set_view(&this.inner.preview_view);
+        // Keep this as a weak reference: the renderer is owned by `Inner`,
+        // so capturing `EditorPane` strongly here would form an Rc cycle.
+        let resize_editor = Rc::downgrade(&this.inner);
+        this.inner.preview.set_image_resize_handler(move |src, alt, width| {
+            if let Some(inner) = resize_editor.upgrade() {
+                EditorPane { inner }.persist_image_width(&src, &alt, width);
+            }
+        });
+
         this.wire_view_mode_toggle(&view_mode_pill);
         this.wire_autosave(state);
         this.wire_title_entry(state);
         this.wire_toolbar();
         this.wire_keys();
+        this.wire_note_search(&find_previous, &find_next, &find_close);
         this.wire_preview_links();
         this.wire_toolbar_state();
         this.wire_header_buttons(
@@ -308,9 +382,19 @@ impl EditorPane {
         *self.inner.on_delete.borrow_mut() = Some(Box::new(f));
     }
 
-    /// Fired when the header's magnifier is clicked.
+    /// Fired when the editor header's magnifier is clicked.
     pub fn connect_search_requested(&self, f: impl Fn() + 'static) {
         *self.inner.on_search.borrow_mut() = Some(Box::new(f));
+    }
+
+    /// Open the current-note find bar and focus its query field.
+    pub fn focus_note_search(&self) {
+        if self.inner.current_note.borrow().is_none() {
+            return;
+        }
+        self.inner.find_row.set_visible(true);
+        self.inner.find_entry.grab_focus();
+        self.inner.find_entry.select_region(0, -1);
     }
 
     fn notify_saved(&self) {
@@ -343,6 +427,7 @@ impl EditorPane {
 
     /// Nothing is open (e.g. the open note was just deleted).
     pub fn show_empty(&self, state: &SharedState) {
+        self.close_note_search();
         // Cancel — never flush — a pending autosave: the note is gone.
         if let Some(src) = self.inner.autosave_source.borrow_mut().take() {
             src.remove();
@@ -364,6 +449,7 @@ impl EditorPane {
     }
 
     fn load_note_in_mode(&self, note_id: NoteId, state: &SharedState, mode: ViewMode) {
+        self.close_note_search();
         self.flush_pending_autosave(state);
 
         {
@@ -767,6 +853,7 @@ impl EditorPane {
                 self.inner.stack.set_visible_child_name("preview");
             }
         }
+        self.refresh_note_search();
         let _ = state;
     }
 
@@ -814,6 +901,7 @@ impl EditorPane {
             if this.inner.suppress_change_handler.get() {
                 return;
             }
+            this.refresh_note_search();
             if let Some(src) = this.inner.autosave_source.borrow_mut().take() {
                 src.remove();
             }
@@ -868,6 +956,7 @@ impl EditorPane {
         state.save_current_note_body(&text);
         if *state.view_mode.borrow() == ViewMode::Preview {
             self.inner.preview.render(&text);
+            self.refresh_note_search();
         }
         self.notify_saved();
     }
@@ -883,24 +972,119 @@ impl EditorPane {
             let alt = mods.contains(gdk::ModifierType::ALT_MASK);
             let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
 
-            if ctrl && !alt && !shift {
-                if keyval == gdk::Key::b || keyval == gdk::Key::B {
-                    this.wrap_selection("**", "**");
-                    return glib::Propagation::Stop;
-                }
-                if keyval == gdk::Key::i || keyval == gdk::Key::I {
-                    this.wrap_selection("*", "*");
-                    return glib::Propagation::Stop;
-                }
-                if keyval == gdk::Key::u || keyval == gdk::Key::U {
-                    this.wrap_selection("<u>", "</u>");
-                    return glib::Propagation::Stop;
-                }
-                if keyval == gdk::Key::k || keyval == gdk::Key::K {
-                    this.wrap_selection("[", "](url)");
-                    return glib::Propagation::Stop;
+            if ctrl && !alt {
+                if !shift {
+                    if matches!(keyval, gdk::Key::b | gdk::Key::B) {
+                        this.wrap_selection("**", "**");
+                        return glib::Propagation::Stop;
+                    }
+                    if matches!(keyval, gdk::Key::i | gdk::Key::I) {
+                        this.wrap_selection("*", "*");
+                        return glib::Propagation::Stop;
+                    }
+                    if matches!(keyval, gdk::Key::u | gdk::Key::U) {
+                        this.wrap_selection("<u>", "</u>");
+                        return glib::Propagation::Stop;
+                    }
+                    if matches!(keyval, gdk::Key::k | gdk::Key::K) {
+                        this.wrap_selection("[", "](url)");
+                        return glib::Propagation::Stop;
+                    }
+                    if keyval == gdk::Key::grave {
+                        this.wrap_selection("`", "`");
+                        return glib::Propagation::Stop;
+                    }
+                    if keyval == gdk::Key::bracketright {
+                        this.shift_line(true);
+                        return glib::Propagation::Stop;
+                    }
+                    if keyval == gdk::Key::bracketleft {
+                        this.shift_line(false);
+                        return glib::Propagation::Stop;
+                    }
+                    if matches!(keyval, gdk::Key::z | gdk::Key::Z) {
+                        let buffer = &this.inner.source_buffer;
+                        if buffer.can_undo() {
+                            buffer.undo();
+                        }
+                        return glib::Propagation::Stop;
+                    }
+                    if matches!(keyval, gdk::Key::y | gdk::Key::Y) {
+                        let buffer = &this.inner.source_buffer;
+                        if buffer.can_redo() {
+                            buffer.redo();
+                        }
+                        return glib::Propagation::Stop;
+                    }
+                } else {
+                    if matches!(keyval, gdk::Key::x | gdk::Key::X) {
+                        this.wrap_selection("~~", "~~");
+                        return glib::Propagation::Stop;
+                    }
+                    if matches!(keyval, gdk::Key::m | gdk::Key::M) {
+                        this.wrap_selection("==", "==");
+                        return glib::Propagation::Stop;
+                    }
+                    if matches!(keyval, gdk::Key::h | gdk::Key::H) {
+                        this.cycle_heading();
+                        return glib::Propagation::Stop;
+                    }
+                    if matches!(keyval, gdk::Key::l | gdk::Key::L) {
+                        this.toggle_line_prefix("- ");
+                        return glib::Propagation::Stop;
+                    }
+                    if matches!(keyval, gdk::Key::o | gdk::Key::O) {
+                        this.toggle_line_prefix("1. ");
+                        return glib::Propagation::Stop;
+                    }
+                    if matches!(keyval, gdk::Key::t | gdk::Key::T) {
+                        this.toggle_line_prefix("- [ ] ");
+                        return glib::Propagation::Stop;
+                    }
+                    if matches!(keyval, gdk::Key::q | gdk::Key::Q) {
+                        this.toggle_line_prefix("> ");
+                        return glib::Propagation::Stop;
+                    }
+                    if matches!(keyval, gdk::Key::i | gdk::Key::I) {
+                        this.open_image_picker();
+                        return glib::Propagation::Stop;
+                    }
+                    if matches!(keyval, gdk::Key::d | gdk::Key::D) {
+                        this.insert_block("\n\n---\n\n", 0);
+                        return glib::Propagation::Stop;
+                    }
+                    if matches!(keyval, gdk::Key::z | gdk::Key::Z) {
+                        let buffer = &this.inner.source_buffer;
+                        if buffer.can_redo() {
+                            buffer.redo();
+                        }
+                        return glib::Propagation::Stop;
+                    }
                 }
             }
+
+            if ctrl && alt && !shift {
+                match keyval {
+                    gdk::Key::s | gdk::Key::S => {
+                        this.wrap_selection("^", "^");
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::l | gdk::Key::L => {
+                        this.wrap_selection("~", "~");
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::c | gdk::Key::C => {
+                        this.insert_block("\n```\n\n```\n", 5);
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::t | gdk::Key::T => {
+                        this.insert_block("\n| Column A | Column B |\n| --- | --- |\n| | |\n", 0);
+                        return glib::Propagation::Stop;
+                    }
+                    _ => {}
+                }
+            }
+
             if !ctrl
                 && !alt
                 && !shift
@@ -912,6 +1096,200 @@ impl EditorPane {
             glib::Propagation::Proceed
         });
         self.inner.source_view.add_controller(keys);
+
+        let preview_keys = gtk::EventControllerKey::new();
+        preview_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let this = self.clone();
+        preview_keys.connect_key_pressed(move |_, keyval, _, mods| {
+            let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
+            let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
+            let alt = mods.contains(gdk::ModifierType::ALT_MASK);
+            if ctrl && shift && !alt && matches!(keyval, gdk::Key::i | gdk::Key::I) {
+                this.open_image_picker();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        self.inner.preview_view.add_controller(preview_keys);
+    }
+
+    fn wire_note_search(
+        &self,
+        previous: &gtk::Button,
+        next: &gtk::Button,
+        close: &gtk::Button,
+    ) {
+        {
+            let this = self.clone();
+            self.inner.find_entry.connect_search_changed(move |_| {
+                this.inner.active_search_match.set(0);
+                this.refresh_note_search();
+            });
+        }
+        {
+            let this = self.clone();
+            self.inner.find_entry.connect_stop_search(move |_| {
+                this.close_note_search();
+                this.focus_editor_body();
+            });
+        }
+        {
+            let this = self.clone();
+            previous.connect_clicked(move |_| this.move_to_search_match(-1));
+        }
+        {
+            let this = self.clone();
+            next.connect_clicked(move |_| this.move_to_search_match(1));
+        }
+        {
+            let this = self.clone();
+            close.connect_clicked(move |_| {
+                this.close_note_search();
+                this.focus_editor_body();
+            });
+        }
+
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let this = self.clone();
+        keys.connect_key_pressed(move |_, keyval, _, mods| {
+            if keyval == gdk::Key::Return || keyval == gdk::Key::KP_Enter {
+                if mods.contains(gdk::ModifierType::SHIFT_MASK) {
+                    this.move_to_search_match(-1);
+                } else {
+                    this.move_to_search_match(1);
+                }
+                return glib::Propagation::Stop;
+            }
+            if keyval == gdk::Key::Escape {
+                this.close_note_search();
+                this.focus_editor_body();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        self.inner.find_entry.add_controller(keys);
+    }
+
+    fn focus_editor_body(&self) {
+        if *self.inner.state.view_mode.borrow() == ViewMode::Source {
+            self.inner.source_view.grab_focus();
+        } else {
+            self.inner.preview_view.grab_focus();
+        }
+    }
+
+    fn close_note_search(&self) {
+        self.inner.find_row.set_visible(false);
+        self.inner.find_entry.set_text("");
+        self.inner.search_matches.borrow_mut().clear();
+        self.inner.active_search_match.set(0);
+        self.clear_note_search_highlights();
+        self.inner.find_count.set_label("No matches");
+    }
+
+    fn clear_note_search_highlights(&self) {
+        let buffers = [
+            (
+                self.inner.source_buffer.clone(),
+                self.inner.source_search_tag.clone(),
+                self.inner.source_active_search_tag.clone(),
+            ),
+            (
+                self.inner.preview.buffer().clone(),
+                self.inner.preview_search_tag.clone(),
+                self.inner.preview_active_search_tag.clone(),
+            ),
+        ];
+        for (buffer, match_tag, active_tag) in buffers {
+            let start = buffer.start_iter();
+            let end = buffer.end_iter();
+            buffer.remove_tag(&match_tag, &start, &end);
+            buffer.remove_tag(&active_tag, &start, &end);
+        }
+    }
+
+    fn search_target(&self) -> (TextBuffer, gtk::TextTag, gtk::TextTag, TextView) {
+        if *self.inner.state.view_mode.borrow() == ViewMode::Source {
+            (
+                self.inner.source_buffer.clone(),
+                self.inner.source_search_tag.clone(),
+                self.inner.source_active_search_tag.clone(),
+                self.inner.source_view.clone(),
+            )
+        } else {
+            (
+                self.inner.preview.buffer().clone(),
+                self.inner.preview_search_tag.clone(),
+                self.inner.preview_active_search_tag.clone(),
+                self.inner.preview_view.clone(),
+            )
+        }
+    }
+
+    fn refresh_note_search(&self) {
+        self.clear_note_search_highlights();
+        let query = self.inner.find_entry.text().to_string();
+        let (buffer, matches_tag, _, _) = self.search_target();
+        let mut matches = Vec::new();
+
+        if !query.is_empty() {
+            let mut cursor = buffer.start_iter();
+            while let Some((start, end)) = cursor.forward_search(
+                &query,
+                gtk::TextSearchFlags::CASE_INSENSITIVE,
+                None,
+            ) {
+                matches.push((start.offset(), end.offset()));
+                buffer.apply_tag(&matches_tag, &start, &end);
+                cursor = end;
+                if cursor.is_end() {
+                    break;
+                }
+            }
+        }
+
+        self.inner.search_matches.replace(matches);
+        self.inner.active_search_match.set(0);
+        if self.inner.search_matches.borrow().is_empty() {
+            self.inner.find_count.set_label(if query.is_empty() {
+                "No matches"
+            } else {
+                "0 matches"
+            });
+        } else {
+            self.focus_search_match(0);
+        }
+    }
+
+    fn focus_search_match(&self, index: usize) {
+        let selected = self.inner.search_matches.borrow().get(index).copied();
+        let Some((start_offset, end_offset)) = selected else {
+            return;
+        };
+        let (buffer, _, active_tag, view) = self.search_target();
+        let all_start = buffer.start_iter();
+        let all_end = buffer.end_iter();
+        buffer.remove_tag(&active_tag, &all_start, &all_end);
+        let mut start = buffer.iter_at_offset(start_offset);
+        let end = buffer.iter_at_offset(end_offset);
+        buffer.apply_tag(&active_tag, &start, &end);
+        view.scroll_to_iter(&mut start, 0.15, false, 0.0, 0.0);
+        let total = self.inner.search_matches.borrow().len();
+        self.inner
+            .find_count
+            .set_label(&format!("{} of {total}", index + 1));
+    }
+
+    fn move_to_search_match(&self, delta: isize) {
+        let total = self.inner.search_matches.borrow().len();
+        if total == 0 {
+            return;
+        }
+        let current = self.inner.active_search_match.get() as isize;
+        let next = (current + delta).rem_euclid(total as isize) as usize;
+        self.inner.active_search_match.set(next);
+        self.focus_search_match(next);
     }
 
     /// `Enter` inside a list item: start the next item (same bullet /
@@ -975,6 +1353,10 @@ impl EditorPane {
         tb.connect(Action::Subscript, wrap(self, "~", "~"));
         tb.connect(Action::Code, wrap(self, "`", "`"));
         tb.connect(Action::Link, wrap(self, "[", "](url)"));
+        tb.connect(Action::Image, {
+            let this = self.clone();
+            move || this.open_image_picker()
+        });
 
         tb.connect(Action::Heading, {
             let this = self.clone();
@@ -1104,6 +1486,66 @@ impl EditorPane {
             buf.place_cursor(&caret);
         }
         self.inner.source_view.grab_focus();
+    }
+
+    /// Open the native file chooser and insert a local image as a Markdown
+    /// file URI. The renderer then loads it asynchronously through GIO.
+    fn open_image_picker(&self) {
+        let parent = self
+            .inner
+            .widget
+            .root()
+            .and_then(|root| root.downcast::<gtk::Window>().ok());
+        let chooser = gtk::FileChooserNative::new(
+            Some("Insert image"),
+            parent.as_ref(),
+            gtk::FileChooserAction::Open,
+            Some("Insert"),
+            Some("Cancel"),
+        );
+        let filter = gtk::FileFilter::new();
+        filter.set_name(Some("Image files"));
+        filter.add_mime_type("image/*");
+        chooser.add_filter(&filter);
+
+        let this = self.clone();
+        chooser.connect_response(move |dialog, response| {
+            if response == gtk::ResponseType::Accept {
+                if let Some(file) = dialog.file() {
+                    let uri = file.uri();
+                    let markdown_uri = uri.as_str().replace('(', "%28").replace(')', "%29");
+                    this.insert_block(&format!("\n![image]({markdown_uri})\n"), 0);
+                }
+            }
+            dialog.hide();
+        });
+        chooser.show();
+    }
+
+    /// Write a GUI-selected image width back to the source Markdown. The
+    /// source-buffer change goes through the existing autosave/undo path.
+    fn persist_image_width(&self, src: &str, alt: &str, width: u32) {
+        let buffer = &self.inner.source_buffer;
+        let body = buffer
+            .text(&buffer.start_iter(), &buffer.end_iter(), false)
+            .to_string();
+        let Some(updated) = update_image_width_in_source(&body, src, alt, width) else {
+            return;
+        };
+        if updated == body {
+            return;
+        }
+
+        let cursor_offset = buffer.iter_at_mark(&buffer.get_insert()).offset();
+        buffer.begin_user_action();
+        let mut start = buffer.start_iter();
+        let mut end = buffer.end_iter();
+        buffer.delete(&mut start, &mut end);
+        let mut iter = buffer.start_iter();
+        buffer.insert(&mut iter, &updated);
+        let cursor = buffer.iter_at_offset(cursor_offset.min(buffer.char_count()));
+        buffer.place_cursor(&cursor);
+        buffer.end_user_action();
     }
 
     /// Insert a block of text at the caret; `back` moves the caret that
@@ -1305,5 +1747,203 @@ fn open_link(href: &str) {
     }
     if let Err(e) = gio::AppInfo::launch_default_for_uri(href.trim(), gio::AppLaunchContext::NONE) {
         log::warn!("could not open {href}: {e}");
+    }
+}
+
+
+/// Update the width extension on the matching Markdown or HTML image.
+/// Matching both `src` and `alt` avoids changing another occurrence of the
+/// same asset when a note contains more than one image.
+fn update_image_width_in_source(source: &str, src: &str, alt: &str, width: u32) -> Option<String> {
+    {
+        let mut cursor = 0usize;
+        let marker = format!("![{alt}](");
+        while cursor < source.len() {
+            let Some(offset) = source[cursor..].find(&marker) else { break };
+            let start = cursor + offset;
+            let destination_start = start + marker.len();
+            let Some((destination_end, close)) = markdown_image_destination_end(source, destination_start) else {
+                cursor = destination_start;
+                continue;
+            };
+            let destination = source[destination_start..destination_end]
+                .trim()
+                .trim_start_matches('<')
+                .trim_end_matches('>');
+            if destination == src {
+                let after = close + 1;
+                let suffix = &source[after..];
+                let mut updated = source.to_string();
+                if suffix.starts_with('{') {
+                    if let Some(end_rel) = suffix.find('}') {
+                        let attr = &suffix[1..end_rel];
+                        if attr.trim_start().starts_with("width") {
+                            updated.replace_range(after..after + end_rel + 1, &format!("{{width={width}}}"));
+                            return Some(updated);
+                        }
+                    }
+                }
+                updated.insert_str(after, &format!("{{width={width}}}"));
+                return Some(updated);
+            }
+            cursor = close + 1;
+        }
+    }
+
+    // Raw HTML <img> nodes are supported too. Parse just the `src`, `alt`
+    // and `width` attributes, preserving every other attribute verbatim.
+    let lower = source.to_ascii_lowercase();
+    let mut cursor = 0usize;
+    while cursor < source.len() {
+        let Some(offset) = lower[cursor..].find("<img") else { break };
+        let start = cursor + offset;
+        let Some(end_rel) = source[start..].find('>') else { break };
+        let end = start + end_rel + 1;
+        let tag = &source[start..end];
+        if html_attribute_value(tag, "src").as_deref() == Some(src)
+            && html_attribute_value(tag, "alt").as_deref().unwrap_or("") == alt
+        {
+            let mut updated_tag = tag.to_string();
+            if let Some((value_start, value_end, quote)) = html_attribute_value_range(tag, "width") {
+                let replacement = if quote == '\0' {
+                    width.to_string()
+                } else {
+                    format!("{width}")
+                };
+                updated_tag.replace_range(value_start..value_end, &replacement);
+            } else {
+                let insertion = if tag[..tag.len() - 1].trim_end().ends_with('/') {
+                    tag[..tag.len() - 1].trim_end().len()
+                } else {
+                    tag.len() - 1
+                };
+                updated_tag.insert_str(insertion, &format!(" width=\"{width}\""));
+            }
+            let mut updated = source.to_string();
+            updated.replace_range(start..end, &updated_tag);
+            return Some(updated);
+        }
+        cursor = end;
+    }
+    None
+}
+
+/// Return the end of a Markdown image destination and the outer closing
+/// parenthesis, respecting escaped and nested parentheses plus an optional
+/// quoted title. This mirrors the parser so paths such as `photo(2).png`
+/// remain resizable from the GUI.
+fn markdown_image_destination_end(source: &str, start: usize) -> Option<(usize, usize)> {
+    let bytes = source.as_bytes();
+    let mut i = start;
+    let mut nested = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if i + 1 < bytes.len() => i += 2,
+            b'(' => { nested += 1; i += 1; }
+            b')' if nested > 0 => { nested -= 1; i += 1; }
+            b')' if nested == 0 => return Some((i, i)),
+            b' ' | b'\t' if nested == 0 => break,
+            _ => i += 1,
+        }
+    }
+    let destination_end = i;
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() { i += 1; }
+    if bytes.get(i) == Some(&b'"') {
+        i += 1;
+        while i < bytes.len() {
+            if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                i += 2;
+            } else if bytes[i] == b'"' {
+                i += 1;
+                break;
+            } else {
+                i += 1;
+            }
+        }
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() { i += 1; }
+    }
+    (bytes.get(i) == Some(&b')')).then_some((destination_end, i))
+}
+
+fn html_attribute_value(tag: &str, wanted: &str) -> Option<String> {
+    let (start, end, _) = html_attribute_value_range(tag, wanted)?;
+    Some(tag[start..end].to_string())
+}
+
+/// Returns the byte range of the raw attribute value and its quote kind
+/// (`'`, `"`, or NUL for an unquoted value).
+fn html_attribute_value_range(tag: &str, wanted: &str) -> Option<(usize, usize, char)> {
+    let bytes = tag.as_bytes();
+    let mut i = 1usize;
+    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'-') { i += 1; }
+    while i < bytes.len() {
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b'/') { i += 1; }
+        if i >= bytes.len() || bytes[i] == b'>' { break; }
+        let name_start = i;
+        while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_' | b':')) { i += 1; }
+        if name_start == i { i += 1; continue; }
+        let name = tag[name_start..i].to_ascii_lowercase();
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() { i += 1; }
+        if i >= bytes.len() || bytes[i] != b'=' {
+            continue;
+        }
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() { i += 1; }
+        if i >= bytes.len() { break; }
+        let (value_start, value_end, quote) = if bytes[i] == b'\'' || bytes[i] == b'\"' {
+            let q = bytes[i] as char;
+            i += 1;
+            let value_start = i;
+            while i < bytes.len() && bytes[i] != q as u8 { i += 1; }
+            let value_end = i;
+            if i < bytes.len() { i += 1; }
+            (value_start, value_end, q)
+        } else {
+            let value_start = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' { i += 1; }
+            (value_start, i, '\0')
+        };
+        if name == wanted {
+            return Some((value_start, value_end, quote));
+        }
+    }
+    None
+}
+
+
+#[cfg(test)]
+mod image_width_tests {
+    use super::update_image_width_in_source;
+
+    #[test]
+    fn writes_and_updates_markdown_image_width() {
+        assert_eq!(
+            update_image_width_in_source("![chart](chart.png)", "chart.png", "chart", 480).as_deref(),
+            Some("![chart](chart.png){width=480}"),
+        );
+        assert_eq!(
+            update_image_width_in_source("![chart](chart.png){width=320}", "chart.png", "chart", 560).as_deref(),
+            Some("![chart](chart.png){width=560}"),
+        );
+    }
+
+    #[test]
+    fn resizes_markdown_image_destinations_with_parentheses_and_titles() {
+        assert_eq!(
+            update_image_width_in_source("![chart](photos/chart(2).png \"Chart\")", "photos/chart(2).png", "chart", 640).as_deref(),
+            Some("![chart](photos/chart(2).png \"Chart\"){width=640}"),
+        );
+    }
+
+    #[test]
+    fn writes_and_updates_html_image_width() {
+        assert_eq!(
+            update_image_width_in_source("<img src='chart.png' alt='chart'>", "chart.png", "chart", 480).as_deref(),
+            Some("<img src='chart.png' alt='chart' width=\"480\">"),
+        );
+        assert_eq!(
+            update_image_width_in_source("<img src=chart.png alt=chart width=320>", "chart.png", "chart", 560).as_deref(),
+            Some("<img src=chart.png alt=chart width=560>"),
+        );
     }
 }

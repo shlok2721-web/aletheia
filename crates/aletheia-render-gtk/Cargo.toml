@@ -12,6 +12,7 @@ publish.workspace = true
 [dependencies]
 aletheia-markdown.workspace = true
 gtk.workspace    = true
+gio.workspace    = true
 gdk.workspace    = true
 pango.workspace  = true
 glib.workspace   = true

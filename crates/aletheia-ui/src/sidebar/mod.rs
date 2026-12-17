@@ -51,7 +51,7 @@ impl Sidebar {
         let collapse_btn = IconButton::new(IconName::ChevronLeft);
         collapse_btn.set_tooltip("Collapse sidebar");
         let search_btn = IconButton::new(IconName::Search);
-        search_btn.set_tooltip("Search notes");
+        search_btn.set_tooltip("Search all notes (Ctrl+Shift+F)");
         header.append(&collapse_btn.widget);
         let spacer = GtkBox::new(Orientation::Horizontal, 0);
         spacer.set_hexpand(true);

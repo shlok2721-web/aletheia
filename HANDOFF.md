@@ -30,18 +30,19 @@ and note-list notebook flattening so a corrupt (cyclic) database can never
 cause a stack overflow there either.
 
 **Features added** (all in `aletheia-ui` + `AppState`):
-search (Ctrl+F, FTS5, titles+bodies), delete note (list menu + details
+all-notes search (Ctrl+Shift+F, FTS5, titles+bodies) and current-note find (Ctrl+F), delete note (list menu + details
 popover, with confirm), pin / favourite (header icons + list menu), move
 note between notebooks (list menu), working tags (chips + popover in the
 editor, TAGS section in the sidebar with filter and delete), clickable
-links in preview, Enter-continues-lists, Ctrl+B/I/U/K, smart-toggle toolbar
+links in preview, native table/image preview with drag resizing, Enter-continues-lists,
+Ctrl+B/I/U/K, smart-toggle toolbar
 with active-state highlighting, Indent/Outdent, sort modes, note previews,
 empty states, welcome note on first launch (`PRAGMA user_version`),
 Ctrl+E (read/edit), F11, and re-launch now presents the existing window.
 Dead toolbar/header buttons were removed rather than left inert.
 
-**Still open:** drag-and-drop reordering, images in preview (placeholder
-text), real table grid, notebook-level "new note here" shortcut, light
+**Still open:** drag-and-drop reordering, notebook-level "new note here"
+shortcut, light
 theme. Everything above is untested at runtime: first step is still
 `cargo build --workspace` and `cargo test --workspace`.
 
@@ -77,7 +78,8 @@ theme. Everything above is untested at runtime: first step is still
   `IconName` enum's 51 variants were diffed against the filesystem listing
   to confirm an exact match.
 - **`aletheia-render-gtk`**: tag table + full block/inline renderer.
-  Tables/images/thematic-breaks are intentionally simplified approximations
+  Tables and images use native GTK child widgets in the preview; image size
+  is written back to Markdown as `{width=N}` when the resize grip is dragged.
   (see "Known gaps" below) — everything else (headings, emphasis, lists
   incl. task lists, blockquotes, code, links) renders through real
   `GtkTextTag`s.
@@ -94,46 +96,30 @@ theme. Everything above is untested at runtime: first step is still
 ## Known gaps / simplifications (all intentional, all documented at their
 ## definition site — this is the index, not the full explanation)
 
-- Links don't actually open a URL on click yet (`MarkdownBuffer::href_at_iter`
-  exists for `aletheia-ui` to call from a click gesture on the preview
-  `TextView`, but that gesture isn't wired up yet). Small, well-scoped
-  follow-up — see `aletheia-render-gtk/src/buffer.rs` module docs.
-- Images render as a `[image: alt text]` placeholder, not actually
-  displayed. Needs `GtkTextChildAnchor` + async texture loading. Same file.
-- Tables render as padded monospace-ish text columns, not a real grid.
+- Markdown tables and supported HTML tables render as native GTK grids;
+  images render as native GTK pictures anchored in the preview. Image bytes
+  are loaded asynchronously through GIO (remote URI support depends on an
+  installed GIO backend), and the drag grip persists image width in Markdown.
+  The app references image files rather than copying them into the database.
+- Raw HTML is intentionally a safe subset, not a browser engine. Supported
+  elements include common inline formatting, anchors, images, paragraphs,
+  headings, lists, blockquotes, preformatted code, semantic wrappers, and
+  tables. Unsupported tags/attributes stay inert text; scripts, stylesheets,
+  embedded frames, and event handlers are not executed.
 - Thematic breaks (`---`) render as a line of `─` characters, not a drawn
   rule.
-- Toolbar buttons don't light up based on "is the cursor inside bold text
-  right now" — `Toolbar::set_active` exists but nothing calls it yet (needs
-  a cursor-position → active-tags-at-iter check wired to the source
-  buffer's `notify::cursor-position` or mark-set signal).
-- No undo/redo for anything *other* than the source `GtkTextBuffer`'s own
-  text edits (which get it for free via `set_enable_undo(true)`) — e.g.
-  deleting a notebook isn't undoable.
-- No seed data / onboarding — a brand new database is just empty. Probably
-  wants at least a "Welcome to Aletheia" note created on first launch.
+- Toolbar buttons do not yet consistently reflect cursor formatting state.
+- Undo/redo covers source-buffer text edits; metadata actions such as
+  deleting a notebook are not part of the text buffer's undo history.
 - No drag-and-drop reordering in the sidebar or note list (the data model
   supports it — `Notebook::sort_order`, `Note::manual_order` — the UI
   doesn't expose it yet).
-- No delete UI at all yet for notes/notebooks/tags (the storage layer
-  supports all three; nothing in `aletheia-ui` calls `delete_note` /
-  `delete_notebook` / `delete_tag`). This is probably the single
-  highest-priority missing feature for a usable app — see "Suggested next
-  steps."
-- `aletheia-ui::actions::install`'s `app.new-note` GAction is a stub that
-  only logs — the real "create a note" logic lives directly in
-  `app_window.rs`'s titlebar-button handler and `notelist::NoteList`'s
-  add-button handler instead. These should probably be unified (see that
-  module's doc comment).
-- Single-instance re-activation (`connect_activate` firing a second time)
-  currently builds a second window rather than presenting the existing
-  one — see `aletheia-app/src/main.rs`.
-- Search (`Store::search`) is fully implemented in `aletheia-storage` but
-  not wired into any UI yet — the search icon buttons in the titlebar/
-  sidebar/editor header are currently inert placeholders.
-- Tag UI ("+ Tags" in the breadcrumb) is a static label, not a working
-  tag picker/editor, even though `aletheia-core`/`aletheia-storage` fully
-  support tags.
+- The `app.new-note` GAction remains a stub; the actual creation logic is
+  wired through the titlebar and note-list controls.
+- Light theme and some advanced HTML semantics (for example, interactive
+  `<details>` disclosure controls and complex table cell spans) are not
+  implemented. Their contents remain visible where the parser supports the
+  surrounding structure.
 - `libadwaita` and `sourceview5` are available at the workspace dependency
   level but not yet used anywhere — see the note in
   `aletheia-ui/Cargo.toml` for the planned use of each.
@@ -204,7 +190,7 @@ session.
 4. Wire up link-click-to-open (small, mentioned above).
 5. Wire up the search UI against `Store::search` (the backend is done).
 6. Tag picker UI.
-7. Then: images, real tables, cursor-context-aware toolbar highlighting,
+7. Then: cursor-context-aware toolbar highlighting,
    drag-and-drop reordering, onboarding/seed data — roughly in that order
    of value-for-effort, but reasonable people could disagree on ordering
    past #3-#5.

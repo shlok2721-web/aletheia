@@ -217,16 +217,34 @@ A calm place for your notes. Everything is stored locally in one SQLite file.
 
 ## Quick tour
 
-- **New note** — `Ctrl+N`, or the orange button up top
-- **Search** — `Ctrl+F` searches titles and bodies as you type
-- **Edit / view** — `Ctrl+E` flips between Markdown source and the rendered view
-- Right-click a notebook, a note or a tag for more actions
-- Pin and star notes with the icons above the title
+- **New note** — `Ctrl+N`
+- **Find in this note** — `Ctrl+F`; use `Enter` / `Shift+Enter` to move between matches
+- **Search all notes** — `Ctrl+Shift+F` searches titles and bodies
+- **Edit / view** — `Ctrl+E` switches between Markdown source and rendered view
+- **Panels** — `Ctrl+1` toggles notebooks; `Ctrl+2` toggles the notes list
+- **Zoom** — `Ctrl++` / `Ctrl+-`; reset with `Ctrl+0`
+- **Fullscreen** — `F11`; **quit** — `Ctrl+Q`
+- Right-click a notebook, note or tag for more actions
 
-## Writing
+## Writing shortcuts
 
-Use **bold**, *italic*, ~~strikethrough~~, ==highlights== and `inline code`.
+- `Ctrl+B` bold · `Ctrl+I` italic · `Ctrl+U` underline · `Ctrl+K` link
+- `Ctrl+Shift+X` strikethrough · `Ctrl+Shift+M` highlight · `Ctrl+Shift+H` cycle headings
+- `Ctrl+Shift+L` bulleted list · `Ctrl+Shift+O` numbered list · `Ctrl+Shift+T` task list
+- `Ctrl+Shift+Q` quote · `Ctrl+Shift+I` insert image · `Ctrl+backtick` inline code
+- `Ctrl+Alt+C` code block · `Ctrl+Alt+S` superscript · `Ctrl+Alt+L` subscript
+- `Ctrl+Alt+T` table · `Ctrl+Shift+D` divider · `Ctrl+]` / `Ctrl+[` indent / outdent
+- `Ctrl+Z` undo · `Ctrl+Shift+Z` or `Ctrl+Y` redo
+
 Press `Enter` inside a list and the next bullet appears by itself.
+
+Insert a local image with `Ctrl+Shift+I`. In Preview, drag the small `↘` handle
+on an image to resize it; the width is saved in the note. The note references
+the selected image file rather than copying it into the notes database.
+
+Markdown pipe tables and common safe HTML tables render in Preview. Common
+HTML headings, paragraphs, lists, blockquotes, links, images, code blocks and
+inline formatting are also supported.
 
 1. Numbered lists work
 2. So do nested ones

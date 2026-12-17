@@ -28,6 +28,7 @@ pub enum Action {
     Superscript,
     Subscript,
     Link,
+    Image,
     ListBullet,
     ListOrdered,
     ListTask,
@@ -64,7 +65,7 @@ impl Toolbar {
         add(
             Action::Heading,
             IconName::Heading,
-            "Heading — click to cycle H1 / H2 / H3 / off",
+            "Heading — cycle H1 / H2 / H3 / off (Ctrl+Shift+H)",
         );
         separator(&widget);
         add(Action::Bold, IconName::Bold, "Bold (Ctrl+B)");
@@ -73,25 +74,30 @@ impl Toolbar {
         add(
             Action::Strikethrough,
             IconName::Strikethrough,
-            "Strikethrough",
+            "Strikethrough (Ctrl+Shift+X)",
         );
-        add(Action::Highlight, IconName::Highlighter, "Highlight");
-        add(Action::Superscript, IconName::Superscript, "Superscript");
-        add(Action::Subscript, IconName::Subscript, "Subscript");
+        add(
+            Action::Highlight,
+            IconName::Highlighter,
+            "Highlight (Ctrl+Shift+M)",
+        );
+        add(Action::Superscript, IconName::Superscript, "Superscript (Ctrl+Alt+S)");
+        add(Action::Subscript, IconName::Subscript, "Subscript (Ctrl+Alt+L)");
         separator(&widget);
         add(Action::Link, IconName::Link, "Link (Ctrl+K)");
-        add(Action::ListBullet, IconName::ListBullet, "Bulleted list");
-        add(Action::ListOrdered, IconName::ListOrdered, "Numbered list");
-        add(Action::ListTask, IconName::ListTask, "Task list");
-        add(Action::Quote, IconName::Blockquote, "Quote");
+        add(Action::Image, IconName::Frame, "Insert image (Ctrl+Shift+I)");
+        add(Action::ListBullet, IconName::ListBullet, "Bulleted list (Ctrl+Shift+L)");
+        add(Action::ListOrdered, IconName::ListOrdered, "Numbered list (Ctrl+Shift+O)");
+        add(Action::ListTask, IconName::ListTask, "Task list (Ctrl+Shift+T)");
+        add(Action::Quote, IconName::Blockquote, "Quote (Ctrl+Shift+Q)");
         separator(&widget);
-        add(Action::Code, IconName::Code, "Inline code");
-        add(Action::CodeBlock, IconName::CodeBlock, "Code block");
-        add(Action::Table, IconName::Table, "Insert table");
-        add(Action::Divider, IconName::Divider, "Divider");
+        add(Action::Code, IconName::Code, "Inline code (Ctrl+backtick)");
+        add(Action::CodeBlock, IconName::CodeBlock, "Code block (Ctrl+Alt+C)");
+        add(Action::Table, IconName::Table, "Insert table (Ctrl+Alt+T)");
+        add(Action::Divider, IconName::Divider, "Divider (Ctrl+Shift+D)");
         separator(&widget);
-        add(Action::Outdent, IconName::Outdent, "Outdent");
-        add(Action::Indent, IconName::Indent, "Indent");
+        add(Action::Outdent, IconName::Outdent, "Outdent (Ctrl+[)");
+        add(Action::Indent, IconName::Indent, "Indent (Ctrl+])");
 
         let spacer = GtkBox::new(Orientation::Horizontal, 0);
         spacer.set_hexpand(true);

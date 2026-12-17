@@ -399,6 +399,9 @@ fn try_link(
     let Some((href, title, after)) = parse_link_tail(stream, close_bracket + 1, end) else {
         return false;
     };
+    if !safe_resource_url(&href) {
+        return false;
+    }
     flush(out, text_buf);
     let mut inner_pos = bracket_start;
     let mut inner_out = Vec::new();
@@ -431,14 +434,46 @@ fn try_image(
     let Some(close_bracket) = find_unescaped(stream, bracket_start, end, ']') else {
         return false;
     };
-    let Some((src, title, after)) = parse_link_tail(stream, close_bracket + 1, end) else {
+    let Some((src, title, after_link)) = parse_link_tail(stream, close_bracket + 1, end) else {
         return false;
     };
+    if !safe_resource_url(&src) {
+        return false;
+    }
+    let (width, after) = parse_image_width(stream, after_link, end);
     flush(out, text_buf);
     let alt = stream.slice(bracket_start, close_bracket).to_string();
-    out.push(Inline::Image { alt, src, title });
+    out.push(Inline::Image { alt, src, title, width });
     *pos = after;
     true
+}
+
+/// Parse Aletheia's optional image display-size extension.
+///
+/// The extension is deliberately tiny and round-trippable, avoiding a
+/// dependency or a separate metadata database:
+/// `![alt](photo.png){width=480}`.
+fn parse_image_width(stream: &CharStream, from: usize, end: usize) -> (Option<u32>, usize) {
+    if stream.char_at(from) != Some('{') {
+        return (None, from);
+    }
+    let mut close = from + 1;
+    while close < end && stream.char_at(close) != Some('}') {
+        close += 1;
+    }
+    if close >= end {
+        return (None, from);
+    }
+    let attr = stream.slice(from + 1, close).trim();
+    let value = attr.strip_prefix("width=").or_else(|| attr.strip_prefix("width ="));
+    let width = value
+        .and_then(|v| v.trim().trim_end_matches("px").parse::<u32>().ok())
+        .filter(|v| (64..=2400).contains(v));
+    if width.is_some() {
+        (width, close + 1)
+    } else {
+        (None, from)
+    }
 }
 
 /// After the closing `]` of a link/image label, expects `(url "title")`
@@ -453,8 +488,22 @@ fn parse_link_tail(
     }
     i += 1;
     let url_start = i;
-    while i < end && !matches!(stream.char_at(i), Some(' ') | Some(')') | None) {
-        i += 1;
+    let mut nested_parens = 0usize;
+    while i < end {
+        match stream.char_at(i) {
+            Some('\\') if i + 1 < end => i += 2,
+            Some('(') => {
+                nested_parens += 1;
+                i += 1;
+            }
+            Some(')') if nested_parens > 0 => {
+                nested_parens -= 1;
+                i += 1;
+            }
+            Some(')') | Some(' ') | None if nested_parens == 0 => break,
+            Some(_) => i += 1,
+            None => break,
+        }
     }
     let url = stream
         .slice(url_start, i)
@@ -507,6 +556,58 @@ fn try_html_tag(
         Some(v) => v,
         None => return false,
     };
+
+    // Safe, semantic HTML image support. Only a small attribute whitelist
+    // is read; event handlers and scriptable URL schemes are never used.
+    if !is_closing && name == "img" {
+        let raw = stream.slice(*pos, tag_end);
+        let attrs = parse_html_attributes(raw);
+        let Some(src) = attrs.get("src").cloned() else {
+            return false;
+        };
+        if !safe_resource_url(&src) {
+            return false;
+        }
+        let alt = attrs.get("alt").cloned().unwrap_or_default();
+        let title = attrs.get("title").cloned();
+        let width = attrs
+            .get("width")
+            .and_then(|v| v.trim_end_matches("px").parse::<u32>().ok())
+            .filter(|v| (64..=2400).contains(v));
+        flush(out, text_buf);
+        out.push(Inline::Image { alt, src, title, width });
+        *pos = tag_end;
+        return true;
+    }
+
+    // HTML anchors map to the same link node as Markdown links.
+    if !is_closing && name == "a" {
+        let raw = stream.slice(*pos, tag_end);
+        let attrs = parse_html_attributes(raw);
+        let Some(href) = attrs.get("href").cloned() else {
+            return false;
+        };
+        if !safe_resource_url(&href) {
+            return false;
+        }
+        if let Some((content_end, after_close)) = find_closing_tag(stream, tag_end, end, "a") {
+            flush(out, text_buf);
+            let mut inner_pos = tag_end;
+            let mut inner_out = Vec::new();
+            let mut inner_buf = String::new();
+            parse_run(stream, &mut inner_pos, content_end, &mut inner_out, &mut inner_buf);
+            flush(&mut inner_out, &mut inner_buf);
+            out.push(Inline::Link {
+                text: merge_adjacent_text(inner_out),
+                href,
+                title: attrs.get("title").cloned(),
+            });
+            *pos = after_close;
+            return true;
+        }
+        return false;
+    }
+
     if is_closing {
         // A stray closing tag with no matching opener we recognised:
         // leave it to be emitted as literal text by the caller.
@@ -540,20 +641,26 @@ fn try_html_tag(
             );
             flush(&mut inner_out, &mut inner_buf);
             let inner = merge_adjacent_text(inner_out);
-            out.push(match tag {
-                InlineTag::Underline => Inline::Underline(inner),
-                InlineTag::Highlight => Inline::Highlight(inner),
-                InlineTag::Superscript => Inline::Superscript(inner),
-                InlineTag::Subscript => Inline::Subscript(inner),
-                InlineTag::Bold => Inline::Bold(inner),
-                InlineTag::Italic => Inline::Italic(inner),
-                InlineTag::Strikethrough => Inline::Strikethrough(inner),
-                InlineTag::Code => {
-                    // <code> content is literal, like a backtick span.
-                    Inline::Code(stream.slice(tag_end, content_end).to_string())
-                }
-                InlineTag::Break => unreachable!("handled above as void"),
-            });
+            if tag == InlineTag::Transparent {
+                // Generic presentational wrappers retain their content but
+                // do not import arbitrary CSS into the native GTK renderer.
+                out.extend(inner);
+            } else {
+                out.push(match tag {
+                    InlineTag::Underline => Inline::Underline(inner),
+                    InlineTag::Highlight => Inline::Highlight(inner),
+                    InlineTag::Superscript => Inline::Superscript(inner),
+                    InlineTag::Subscript => Inline::Subscript(inner),
+                    InlineTag::Bold => Inline::Bold(inner),
+                    InlineTag::Italic => Inline::Italic(inner),
+                    InlineTag::Strikethrough => Inline::Strikethrough(inner),
+                    InlineTag::Code => {
+                        // <code> content is literal, like a backtick span.
+                        Inline::Code(stream.slice(tag_end, content_end).to_string())
+                    }
+                    InlineTag::Transparent | InlineTag::Break => unreachable!("handled above"),
+                });
+            }
             *pos = after_close;
             true
         }
@@ -600,17 +707,63 @@ fn scan_tag_name(
                 i += 1;
             }
             Some('>') if in_quotes.is_none() => {
+                self_closing = stream.slice(start, i).trim_end().ends_with('/');
                 return Some((name, is_closing, i + 1, self_closing));
-            }
-            Some('/') if in_quotes.is_none() => {
-                self_closing = true;
-                i += 1;
             }
             Some(_) => i += 1,
             None => return None,
         }
     }
     None
+}
+
+fn safe_resource_url(value: &str) -> bool {
+    let value = value.trim().to_ascii_lowercase();
+    !(value.starts_with("javascript:")
+        || value.starts_with("vbscript:")
+        || value.starts_with("data:")
+        || value.starts_with("blob:"))
+}
+
+/// Reads quoted or unquoted attributes from a single already-tokenized tag.
+/// Attribute names are lowercased; duplicate attributes keep their first
+/// value. All attributes not explicitly consumed by the parser are ignored.
+fn parse_html_attributes(tag: &str) -> std::collections::HashMap<String, String> {
+    let mut attrs = std::collections::HashMap::new();
+    let Some(open_end) = tag.find('<') else { return attrs };
+    let mut i = open_end + 1;
+    while i < tag.len() && tag.as_bytes()[i].is_ascii_alphanumeric() { i += 1; }
+    while i < tag.len() {
+        while i < tag.len() && (tag.as_bytes()[i].is_ascii_whitespace() || tag.as_bytes()[i] == b'/') { i += 1; }
+        if i >= tag.len() || tag.as_bytes()[i] == b'>' { break; }
+        let start = i;
+        while i < tag.len() && (tag.as_bytes()[i].is_ascii_alphanumeric() || matches!(tag.as_bytes()[i], b'-' | b'_' | b':')) { i += 1; }
+        if start == i { i += 1; continue; }
+        let name = tag[start..i].to_ascii_lowercase();
+        while i < tag.len() && tag.as_bytes()[i].is_ascii_whitespace() { i += 1; }
+        if i >= tag.len() || tag.as_bytes()[i] != b'=' {
+            // Boolean attributes (e.g. `hidden`) have no value.
+            continue;
+        }
+        i += 1;
+        while i < tag.len() && tag.as_bytes()[i].is_ascii_whitespace() { i += 1; }
+        if i >= tag.len() { break; }
+        let value = if tag.as_bytes()[i] == b'\'' || tag.as_bytes()[i] == b'"' {
+            let quote = tag.as_bytes()[i];
+            i += 1;
+            let value_start = i;
+            while i < tag.len() && tag.as_bytes()[i] != quote { i += 1; }
+            let value = tag[value_start..i].to_string();
+            if i < tag.len() { i += 1; }
+            value
+        } else {
+            let value_start = i;
+            while i < tag.len() && !tag.as_bytes()[i].is_ascii_whitespace() && tag.as_bytes()[i] != b'>' { i += 1; }
+            tag[value_start..i].trim_end_matches('/').to_string()
+        };
+        attrs.entry(name).or_insert(value);
+    }
+    attrs
 }
 
 fn find_closing_tag(
@@ -730,7 +883,65 @@ mod tests {
                 alt: "alt".into(),
                 src: "img.png".into(),
                 title: None,
+                width: None,
             }]
+        );
+    }
+
+    #[test]
+    fn image_destination_can_contain_balanced_parentheses() {
+        assert_eq!(
+            parse_inline("![photo](images/photo(2).png)"),
+            vec![Inline::Image {
+                alt: "photo".into(),
+                src: "images/photo(2).png".into(),
+                title: None,
+                width: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn image_width_extension_and_html_img() {
+        assert_eq!(
+            parse_inline("![diagram](diagram.png){width=420}"),
+            vec![Inline::Image {
+                alt: "diagram".into(),
+                src: "diagram.png".into(),
+                title: None,
+                width: Some(420),
+            }]
+        );
+        assert_eq!(
+            parse_inline(r#"<img src="diagram.png" alt="diagram" width="420">"#),
+            vec![Inline::Image {
+                alt: "diagram".into(),
+                src: "diagram.png".into(),
+                title: None,
+                width: Some(420),
+            }]
+        );
+    }
+
+    #[test]
+    fn html_anchor_maps_to_link_and_rejects_script_urls() {
+        assert_eq!(
+            parse_inline(r#"<a href="https://example.com">Example</a>"#),
+            vec![Inline::Link {
+                text: vec![text("Example")],
+                href: "https://example.com".into(),
+                title: None,
+            }]
+        );
+        assert_eq!(parse_inline(r#"<a href="javascript:alert(1)">bad</a>"#),
+            vec![text(r#"<a href="javascript:alert(1)">bad</a>"#)]);
+    }
+
+    #[test]
+    fn common_html_wrappers_preserve_content_without_literal_tags() {
+        assert_eq!(
+            parse_inline(r#"<span class="muted">Text</span> <abbr title="A">B</abbr>"#),
+            vec![text("Text B")],
         );
     }
 

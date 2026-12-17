@@ -1,19 +1,15 @@
-//! The whitelist of raw HTML tags Aletheia understands, and the mapping
-//! from "tag name" to the [`crate::ast::Inline`]/[`crate::ast::Block`]
-//! constructor it becomes.
+//! Safe interpretation rules for raw HTML in notes.
 //!
-//! **Security / correctness note:** this is a whitelist, not a sanitizer
-//! bolted onto a general HTML parser. Any tag not listed in
-//! [`InlineTag::from_name`] or [`BlockTag::from_name`] is *not* rendered as
-//! markup at all — the raw `<...>` text is emitted as literal [`Inline::Text`]
-//! instead (see `inline::scan_html_tag`'s fallback). There is no `<script>`,
-//! `<style>`, `<iframe>`, event-handler-attribute, or `javascript:` URL
-//! support anywhere in this crate, and none should be added: this app
-//! renders into a `GtkTextBuffer` via `aletheia-render-gtk`, which has no
-//! script execution engine to begin with, but keeping the parser itself
-//! refusing to recognize those tags means a future renderer backend
-//! (e.g. an optional HTML export) inherits the same safety property for
-//! free.
+//! Styling-only inline tags are mapped through [`InlineTag`]. Anchors and
+//! images are parsed by `inline.rs` into the existing link/image AST nodes.
+//! Supported structural tags (paragraphs, headings, lists, blockquotes,
+//! code blocks, and tables) are parsed by `block.rs` into ordinary block
+//! nodes. Unknown tags remain literal text; attributes are never executed.
+//!
+//! This is an allowlist, not a general browser engine. There is no
+//! `<script>`, `<style>`, `<iframe>`, event-handler execution, or
+//! `javascript:` URL support. The GTK renderer never evaluates HTML or CSS
+//! supplied by a note.
 
 /// Inline-level whitelisted tags and the semantic meaning they carry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,21 +21,23 @@ pub enum InlineTag {
     Bold,          // <b>, <strong>
     Italic,        // <i>, <em>
     Strikethrough, // <s>, <del>, <strike>
-    Code,          // <code>, <kbd>
+    Code,          // <code>, <kbd>, <samp>
+    Transparent,   // <span>, <small>, <big>, <abbr>, <time>, <bdi>, <bdo>
     Break,         // <br>, <br/> -- void element, no closing tag
 }
 
 impl InlineTag {
     pub fn from_name(name: &str) -> Option<Self> {
         Some(match name.to_ascii_lowercase().as_str() {
-            "u" => InlineTag::Underline,
+            "u" | "ins" => InlineTag::Underline,
             "mark" => InlineTag::Highlight,
             "sup" => InlineTag::Superscript,
             "sub" => InlineTag::Subscript,
             "b" | "strong" => InlineTag::Bold,
-            "i" | "em" => InlineTag::Italic,
+            "i" | "em" | "cite" | "dfn" | "var" => InlineTag::Italic,
             "s" | "del" | "strike" => InlineTag::Strikethrough,
-            "code" | "kbd" => InlineTag::Code,
+            "code" | "kbd" | "samp" => InlineTag::Code,
+            "span" | "small" | "big" | "abbr" | "time" | "bdi" | "bdo" => InlineTag::Transparent,
             "br" => InlineTag::Break,
             _ => return None,
         })
@@ -52,14 +50,10 @@ impl InlineTag {
     }
 }
 
-/// Block-level whitelisted tags. Currently only used to recognise an
-/// isolated `<br>`-less divider; most "HTML blocks" users paste in a notes
-/// app are actually just inline tags on their own line, which the inline
-/// scanner already handles within a `Paragraph`. This is kept as its own
-/// enum (rather than folded into `InlineTag`) because block-level HTML
-/// semantics (e.g. an eventual `<details>`/`<summary>` collapsible section)
-/// are expected to diverge from inline tags as the app grows — see
-/// HANDOFF.md.
+/// A minimal block-tag classification retained for compatibility with the
+/// parser's HTML subset module. Complex block structures (tables and
+/// container elements) are parsed by `block.rs` into ordinary Markdown AST
+/// nodes; this enum currently names the standalone horizontal rule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockTag {
     HorizontalRule, // <hr>

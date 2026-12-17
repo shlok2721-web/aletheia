@@ -3,8 +3,9 @@
 //! The bridge between `aletheia-markdown`'s parsed AST and GTK4's
 //! `GtkTextBuffer`. See [`buffer::MarkdownBuffer`] for the main type and
 //! its module docs for the rendering strategy and current limitations
-//! (tables/images/thematic-breaks are approximated; see HANDOFF.md for the
-//! plan to improve each).
+//! (tables are native GTK grids and images are native GTK pictures attached
+//! through text child anchors; images load asynchronously and expose a drag
+//! handle whose size is saved in the Markdown source).
 //!
 //! ## A note on testing this crate
 //! Unlike `aletheia-core` and `aletheia-markdown`, most of what lives here

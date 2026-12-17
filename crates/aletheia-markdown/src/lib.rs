@@ -38,13 +38,16 @@
 //!   with optional language tag, thematic breaks (`---`, `***`, `___`),
 //!   unordered lists (`-`, `*`, `+`), ordered lists (`1.`, `1)`), task
 //!   lists (`- [ ]` / `- [x]`), pipe tables with optional alignment row,
-//!   and raw HTML blocks for a whitelisted tag set.
+//!   and raw HTML blocks for a whitelisted tag set, including semantic
+//!   paragraphs, headings, lists, blockquotes, code blocks, wrappers, and
+//!   tables.
 //! - Inline: `**bold**`/`__bold__`, `*italic*`/`_italic_`, `~~strike~~`,
 //!   `` `code` ``, `==highlight==`, `^superscript^`, single-`~`
 //!   `~subscript~`, `[text](url "title")`, `![alt](src "title")`,
-//!   backslash escapes, and raw inline HTML for a whitelisted tag set
-//!   (`<u>`, `<mark>`, `<sup>`, `<sub>`, `<b>`/`<strong>`, `<i>`/`<em>`,
-//!   `<s>`/`<del>`, `<code>`, `<kbd>`, `<br>`) — see [`html_subset`].
+//!   image widths such as `![alt](src){width=480}`, backslash escapes,
+//!   and safe raw HTML (`<a>`, `<img>`, `<u>`, `<mark>`, `<sup>`, `<sub>`,
+//!   `<b>`/`<strong>`, `<i>`/`<em>`, `<s>`/`<del>`, `<code>`, `<kbd>`,
+//!   `<span>`, `<small>`, `<abbr>`, `<br>`) — see [`html_subset`].
 //!
 //! ## Entry point
 //! [`parse_document`] is the only function most callers need:
