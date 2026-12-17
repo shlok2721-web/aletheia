@@ -13,7 +13,7 @@
 //!    `aletheia --editUI` creates a commented template, opens it in your
 //!    editor and live-reloads it on every save ([`enter_edit_ui_mode`]).
 
-use crate::config;
+use crate::config::{self, UiConfig};
 use gtk::prelude::*;
 use std::cell::{Cell, RefCell};
 
@@ -47,6 +47,7 @@ const USER_CSS_TEMPLATE: &str = r#"/*
 
 thread_local! {
     static FONT_BASE_DPI: Cell<i32> = const { Cell::new(0) };
+    static BUILTIN_PROVIDER: gtk::CssProvider = gtk::CssProvider::new();
     static USER_PROVIDER: gtk::CssProvider = gtk::CssProvider::new();
     static MONITORS: RefCell<Vec<gio::FileMonitor>> = const { RefCell::new(Vec::new()) };
 }
@@ -57,13 +58,14 @@ pub fn load() {
     let display =
         gdk::Display::default().expect("no default GdkDisplay — is a display server running?");
 
-    let provider = gtk::CssProvider::new();
-    provider.load_from_string(STYLE_CSS);
-    gtk::style_context_add_provider_for_display(
-        &display,
-        &provider,
-        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-    );
+    BUILTIN_PROVIDER.with(|p| {
+        gtk::style_context_add_provider_for_display(
+            &display,
+            p,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    });
+    apply_theme(&UiConfig::load());
 
     // The user stylesheet sits above the built-in theme.
     USER_PROVIDER.with(|p| {
@@ -82,6 +84,120 @@ pub fn load() {
 pub fn reload_user_css() {
     let text = std::fs::read_to_string(config::user_css_path()).unwrap_or_default();
     USER_PROVIDER.with(|p| p.load_from_string(&text));
+}
+
+/// Re-apply everything config-driven: editor zoom (DPI) and the generated
+/// theme (colors + chrome scale, which depends on the zoom). Cheap enough
+/// to call on every settings change.
+pub fn apply_ui(cfg: &UiConfig) {
+    apply_font_scale(cfg.font_scale);
+    apply_theme(cfg);
+}
+
+/// Parse `#rrggbb` (already validated by `config::valid_hex`).
+fn rgb(hex: &str) -> [f64; 3] {
+    let v = u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap_or(0);
+    [(v >> 16 & 255) as f64, (v >> 8 & 255) as f64, (v & 255) as f64]
+}
+
+/// `a` blended `t` of the way toward `b`, as `#rrggbb`.
+fn mix(a: &str, b: &str, t: f64) -> String {
+    let (a, b) = (rgb(a), rgb(b));
+    let c = |i: usize| (a[i] + (b[i] - a[i]) * t).round().clamp(0.0, 255.0) as u32;
+    format!("#{:02x}{:02x}{:02x}", c(0), c(1), c(2))
+}
+
+/// Built-in theme + user colors + chrome scale, loaded as one provider.
+///
+/// Colors: the template's `@define-color` block is replaced by one derived
+/// from the five configured hex values, then a few per-panel overrides are
+/// appended. Scale: font sizes inside the top bar / panel 1 / panel 2
+/// (widgets carrying the `al-ui` class) are re-emitted multiplied by
+/// `ui_scale / font_scale`; since zoom already scales every font through
+/// the DPI, that cancels out, so Ctrl +/- only moves panel 3.
+pub fn apply_theme(cfg: &UiConfig) {
+    const W: &str = "#ffffff";
+    let (a, tb, p1, p2, p3) = (&cfg.accent, &cfg.bg_topbar, &cfg.bg_panel1, &cfg.bg_panel2, &cfg.bg_panel3);
+    let body: String = STYLE_CSS
+        .lines()
+        .filter(|l| !l.starts_with("@define-color"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let k = cfg.ui_scale / cfg.font_scale;
+    let css = format!(
+        "@define-color al_bg {p3}; @define-color al_bg_panel {p2};\n\
+         @define-color al_bg_panel_alt {alt}; @define-color al_bg_raised {raised};\n\
+         @define-color al_border {bd}; @define-color al_border_soft {bds};\n\
+         @define-color al_text #e9e9e7; @define-color al_text_muted #8a8a86;\n\
+         @define-color al_text_faint #5a5a56; @define-color al_accent {a};\n\
+         @define-color al_accent_soft {soft}; @define-color al_selection_bg {sel};\n\
+         @define-color al_danger #d0564a; @define-color al_chip {chip};\n\
+         {body}\n\
+         .al-titlebar {{ background-color: {tb}; border-bottom-color: {tbb}; min-height: {tbh}px; }}\n\
+         .al-icon-rail, .al-sidebar {{ background-color: {p1}; border-right-color: {b1}; }}\n\
+         .al-notebook-row:hover {{ background-color: {h1}; }}\n\
+         .al-notebook-row.selected {{ background-color: {s1}; }}\n\
+         .al-note-list-panel {{ background-color: {p2}; border-right-color: {b2}; }}\n\
+         .al-note-list-header, .al-note-row {{ border-bottom-color: {b2s}; }}\n\
+         .al-note-row:hover {{ background-color: {h2}; }}\n\
+         .al-note-row.selected {{ background-color: {s2}; }}\n\
+         .al-note-row.compact {{ padding: 5px 14px 5px 11px; }}\n\
+         .al-editor-toolbar {{ background-color: {tool}; }}\n\
+         .al-ui {{ font-size: {pct:.1}%; }}\n{scaled}",
+        alt = mix(p3, W, 0.04),
+        raised = mix(p3, W, 0.07),
+        bd = mix(p3, W, 0.10),
+        bds = mix(p3, W, 0.05),
+        soft = mix(p3, a, 0.25),
+        sel = mix(p3, a, 0.10),
+        chip = mix(p3, a, 0.08),
+        tbb = mix(tb, W, 0.10),
+        tbh = (38.0 * cfg.ui_scale).round() as i32,
+        b1 = mix(p1, W, 0.10),
+        h1 = mix(p1, W, 0.05),
+        s1 = mix(p1, a, 0.12),
+        b2 = mix(p2, W, 0.10),
+        b2s = mix(p2, W, 0.05),
+        h2 = mix(p2, W, 0.05),
+        s2 = mix(p2, a, 0.12),
+        tool = mix(p3, W, 0.04),
+        pct = k * 100.0,
+        scaled = scaled_font_rules(&body, k),
+    );
+    BUILTIN_PROVIDER.with(|p| p.load_from_string(&css));
+}
+
+/// For every rule with a `pt` font-size, emit the same rule scoped to the
+/// chrome roots (`.al-ui`) with the size multiplied by `k`.
+fn scaled_font_rules(css: &str, k: f64) -> String {
+    let mut plain = String::with_capacity(css.len());
+    let mut rest = css;
+    while let Some(i) = rest.find("/*") {
+        plain.push_str(&rest[..i]);
+        rest = rest[i..].split_once("*/").map_or("", |(_, r)| r);
+    }
+    plain.push_str(rest);
+
+    let mut out = String::new();
+    for block in plain.split('}') {
+        let Some((sel, body)) = block.split_once('{') else { continue };
+        if sel.contains('@') || sel.trim_start().starts_with("window.al-window") {
+            continue;
+        }
+        let size = body.split(';').find_map(|d| {
+            let v = d.trim().strip_prefix("font-size:")?.trim().strip_suffix("pt")?;
+            v.trim().parse::<f64>().ok()
+        });
+        let Some(size) = size else { continue };
+        let sels: Vec<String> = sel
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .flat_map(|s| [format!(".al-ui {s}"), format!("{s}.al-ui")])
+            .collect();
+        out.push_str(&format!("{} {{ font-size: {:.2}pt; }}\n", sels.join(", "), size * k));
+    }
+    out
 }
 
 /// Scale all text in the app. `scale` is a multiplier (1.0 = normal).

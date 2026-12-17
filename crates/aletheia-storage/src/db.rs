@@ -43,7 +43,26 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
+        // INCREMENTAL auto-vacuum: pages freed by deleting notes/notebooks
+        // are reclaimed (via `reclaim_free_pages` below) instead of sitting
+        // in the file forever, without the full-file copy/rewrite a plain
+        // `VACUUM` needs. Declarative pragma only — a database file created
+        // before this was added keeps its original mode until it's
+        // VACUUMed once, which is a no-op/no-risk default for existing
+        // users rather than something done implicitly on their behalf.
+        conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
         Ok(())
+    }
+
+    /// Give back a bounded number of freed pages (left behind by deleting
+    /// notes/notebooks/tags) to the filesystem. Cheap enough to call after
+    /// any delete: capped, so it can't turn a single delete into a
+    /// multi-second stall on a large database.
+    fn reclaim_free_pages(conn: &Connection) {
+        const MAX_PAGES_PER_CALL: i64 = 64;
+        if let Err(e) = conn.pragma_update(None, "incremental_vacuum", MAX_PAGES_PER_CALL) {
+            log::warn!("incremental_vacuum failed (non-fatal): {e}");
+        }
     }
 
     /// Load the entire workspace into memory. Called once at startup; see
@@ -63,12 +82,15 @@ impl Store {
     // Each of these is a single transaction so a crash/power-loss mid-save
     // can't leave e.g. a note's tags partially written.
 
+    /// The full-text index (`notes_fts`) is kept up to date by SQL
+    /// triggers on `notes` (see `migrations/0003_fts_external_content.sql`
+    /// and `search.rs`), so this only needs to write `notes` itself — the
+    /// trigger fires inside this same transaction.
     pub fn save_note(&self, note: &aletheia_core::Note) -> StorageResult<()> {
         let mut conn = self.conn.lock().expect("db mutex poisoned");
         let tx = conn.transaction()?;
         repository::notes::upsert(&tx, note)?;
         repository::notes::replace_tags(&tx, note.id, &note.tags)?;
-        search::index_note(&tx, note)?;
         tx.commit()?;
         Ok(())
     }
@@ -76,9 +98,9 @@ impl Store {
     pub fn delete_note(&self, id: aletheia_core::NoteId) -> StorageResult<()> {
         let mut conn = self.conn.lock().expect("db mutex poisoned");
         let tx = conn.transaction()?;
-        search::remove_note(&tx, id)?;
         repository::notes::delete(&tx, id)?;
         tx.commit()?;
+        Self::reclaim_free_pages(&conn);
         Ok(())
     }
 
@@ -89,7 +111,9 @@ impl Store {
 
     pub fn delete_notebook(&self, id: aletheia_core::NotebookId) -> StorageResult<()> {
         let conn = self.conn.lock().expect("db mutex poisoned");
-        repository::notebooks::delete(&conn, id)
+        let result = repository::notebooks::delete(&conn, id);
+        Self::reclaim_free_pages(&conn);
+        result
     }
 
     pub fn save_tag(&self, tag: &aletheia_core::Tag) -> StorageResult<()> {

@@ -19,11 +19,11 @@
 pub struct Theme {
     pub text_primary: &'static str,
     pub text_muted: &'static str,
-    pub accent: &'static str,
+    pub accent: String,
     pub code_bg: &'static str,
     pub code_fg: &'static str,
     pub blockquote_rule: &'static str,
-    pub link: &'static str,
+    pub link: String,
     pub highlight_bg: &'static str,
     pub highlight_fg: &'static str,
     pub table_border: &'static str,
@@ -44,17 +44,29 @@ impl Theme {
         Self {
             text_primary: "#e9e9e7",
             text_muted: "#8a8a86",
-            accent: "#e8744a",
+            accent: "#e8744a".into(),
             code_bg: "#1c1c1a",
             code_fg: "#e0b989",
             blockquote_rule: "#3a3a36",
-            link: "#e8a07a",
+            link: "#e8a07a".into(),
             highlight_bg: "#4a3a20",
             highlight_fg: "#f3dcb8",
             table_border: "#2c2c28",
             base_size_pt: 11.5,
             monospace_family: "JetBrains Mono, Fira Code, DejaVu Sans Mono, monospace",
         }
+    }
+
+    /// The dark theme recolored with a user accent (`#rrggbb`); links get
+    /// a lighter tint of it. Invalid input keeps the default accent.
+    pub fn dark_with_accent(accent: &str) -> Self {
+        let mut t = Self::dark();
+        if let Ok(c) = gdk::RGBA::parse(accent) {
+            let tint = |v: f32| ((v + (1.0 - v) * 0.3) * 255.0).round() as u8;
+            t.link = format!("#{:02x}{:02x}{:02x}", tint(c.red()), tint(c.green()), tint(c.blue()));
+            t.accent = accent.to_string();
+        }
+        t
     }
 
     pub fn rgba(hex: &str) -> gdk::RGBA {

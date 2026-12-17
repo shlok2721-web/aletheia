@@ -29,7 +29,7 @@ pub fn install(app: &Application, state: &SharedState) {
     app.set_accels_for_action("app.quit", &["<Ctrl>Q"]);
 
     // Restore the saved text size now that the display exists.
-    style::apply_font_scale(state.ui.borrow().font_scale);
+    style::apply_ui(&state.ui.borrow());
 
     add_zoom_action(
         app,
@@ -61,12 +61,11 @@ fn add_zoom_action(
     {
         let state = state.clone();
         action.connect_activate(move |_, _| {
-            let scale = {
+            {
                 let mut ui = state.ui.borrow_mut();
                 change(&mut ui);
-                ui.font_scale
-            };
-            style::apply_font_scale(scale);
+                style::apply_ui(&ui);
+            }
             state.save_ui_config();
         });
     }

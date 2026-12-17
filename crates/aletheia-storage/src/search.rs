@@ -1,10 +1,21 @@
-//! Full-text search backed by SQLite FTS5 (see the `notes_fts` table in
-//! `migrations/0001_init.sql`). This powers the search icon/field in the
-//! sidebar header and the note-list search box in the reference
-//! screenshot.
+//! Full-text search backed by SQLite FTS5 (see the `notes_fts` table,
+//! originally created in `migrations/0001_init.sql` and converted to an
+//! "external content" table — no second copy of note text on disk — by
+//! `migrations/0003_fts_external_content.sql`). This powers the search
+//! icon/field in the sidebar header and the note-list search box in the
+//! reference screenshot.
+//!
+//! The index itself is kept in sync by SQL triggers on `notes` (see that
+//! migration), not by this module: every `INSERT`/`UPDATE`/`DELETE` on
+//! `notes` — wherever it happens, today only via `repository::notes` —
+//! updates `notes_fts` automatically in the same transaction. That is
+//! less error-prone than requiring every write path to remember to also
+//! call a matching index function, and it's the standard pattern for an
+//! external-content FTS5 table (deleting/updating an entry needs the old
+//! row's text, which the trigger already has as `old.*`).
 
 use crate::error::StorageResult;
-use aletheia_core::{Note, NoteId};
+use aletheia_core::NoteId;
 use rusqlite::{params, Connection};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -20,26 +31,6 @@ pub struct SearchHit {
     pub rank: f64,
 }
 
-/// Re-index a note after it's been saved. Called from
-/// `Store::save_note` inside the same transaction as the note row write,
-/// so the FTS index can never be stale relative to committed note content.
-pub fn index_note(conn: &Connection, note: &Note) -> StorageResult<()> {
-    remove_note(conn, note.id)?;
-    conn.execute(
-        "INSERT INTO notes_fts (note_id, title, body) VALUES (?1, ?2, ?3)",
-        params![note.id.to_string(), note.title, note.body],
-    )?;
-    Ok(())
-}
-
-pub fn remove_note(conn: &Connection, id: NoteId) -> StorageResult<()> {
-    conn.execute(
-        "DELETE FROM notes_fts WHERE note_id = ?1",
-        params![id.to_string()],
-    )?;
-    Ok(())
-}
-
 /// Run a search query. `query_text` is passed to FTS5's query syntax
 /// mostly as-is, except we sanitize it first (see [`sanitize_fts_query`])
 /// so that a user typing e.g. `C++` or a lone `"` doesn't produce an FTS5
@@ -50,9 +41,17 @@ pub fn query(conn: &Connection, query_text: &str, limit: usize) -> StorageResult
     if sanitized.trim().is_empty() {
         return Ok(Vec::new());
     }
+    // `notes_fts` no longer carries its own `note_id` column (external
+    // content tables only store the index), so the id comes from joining
+    // back to `notes` by rowid. Column 0 of `notes_fts` is `title`,
+    // matching the column `snippet()` was pointed at before this table
+    // became external-content (then column 1 of a 3-column table that
+    // also had an unindexed `note_id` in column 0).
     let mut stmt = conn.prepare(
-        "SELECT note_id, snippet(notes_fts, 1, '<b>', '</b>', '…', 10), bm25(notes_fts)
-         FROM notes_fts WHERE notes_fts MATCH ?1
+        "SELECT notes.id, snippet(notes_fts, 0, '<b>', '</b>', '…', 10), bm25(notes_fts)
+         FROM notes_fts
+         JOIN notes ON notes.rowid = notes_fts.rowid
+         WHERE notes_fts MATCH ?1
          ORDER BY bm25(notes_fts) LIMIT ?2",
     )?;
     let rows = stmt.query_map(params![sanitized, limit as i64], |row| {
@@ -100,6 +99,7 @@ fn sanitize_fts_query(input: &str) -> String {
 mod tests {
     use super::*;
     use crate::Store;
+    use aletheia_core::Note;
 
     #[test]
     fn finds_note_by_title_and_body_text() {

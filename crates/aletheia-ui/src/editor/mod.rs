@@ -227,7 +227,7 @@ impl EditorPane {
             .child(&source_view)
             .build();
 
-        let preview = MarkdownBuffer::new(Theme::dark());
+        let preview = MarkdownBuffer::new(Theme::dark_with_accent(&state.ui.borrow().accent));
         let (preview_search_tag, preview_active_search_tag) =
             add_search_tags(preview.buffer(), "al-preview-find");
         let preview_view = TextView::builder()

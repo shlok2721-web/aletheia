@@ -2,10 +2,11 @@
 Type=Application
 Name=Aletheia
 Comment=Fast Markdown + HTML note taking
-Exec=aletheia
+Exec=aletheia %F
 Icon=org.aletheia.Aletheia
 Terminal=false
 Categories=Office;TextEditor;
+MimeType=text/markdown;text/x-markdown;
 # TODO (HANDOFF.md): generate real app icon assets at the required sizes
 # (16..512px + scalable) from assets in aletheia-icons/assets/icons and
 # install this .desktop file + icons via the eventual packaging step

@@ -30,6 +30,13 @@ pub const MAX_NOTELIST_WIDTH: i32 = 900;
 pub const MIN_FONT_SCALE: f64 = 0.6;
 pub const MAX_FONT_SCALE: f64 = 3.0;
 pub const FONT_SCALE_STEP: f64 = 0.1;
+pub const MIN_UI_SCALE: f64 = 0.7;
+pub const MAX_UI_SCALE: f64 = 1.6;
+
+/// `#rrggbb` only (what the settings panel and `ui.conf` accept).
+pub fn valid_hex(s: &str) -> bool {
+    s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct UiConfig {
@@ -39,6 +46,16 @@ pub struct UiConfig {
     pub notelist_collapsed: bool,
     /// Multiplier applied to every font size in the app (1.0 = default).
     pub font_scale: f64,
+    /// Size of the chrome (top bar + panels 1 and 2); panel 3 only follows
+    /// `font_scale` (Ctrl +/-).
+    pub ui_scale: f64,
+    /// Panel 2 as one compact line per note (title + time).
+    pub notelist_compact: bool,
+    pub accent: String,
+    pub bg_topbar: String,
+    pub bg_panel1: String,
+    pub bg_panel2: String,
+    pub bg_panel3: String,
 }
 
 impl Default for UiConfig {
@@ -49,6 +66,13 @@ impl Default for UiConfig {
             sidebar_collapsed: false,
             notelist_collapsed: false,
             font_scale: 1.0,
+            ui_scale: 1.0,
+            notelist_compact: false,
+            accent: "#e8744a".into(),
+            bg_topbar: "#0b0b0a".into(),
+            bg_panel1: "#0b0b0a".into(),
+            bg_panel2: "#121210".into(),
+            bg_panel3: "#0b0b0a".into(),
         }
     }
 }
@@ -113,6 +137,28 @@ impl UiConfig {
                         cfg.font_scale = v;
                     }
                 }
+                "ui_scale" => {
+                    if let Ok(v) = value.parse() {
+                        cfg.ui_scale = v;
+                    }
+                }
+                "notelist_compact" => {
+                    if let Ok(v) = value.parse() {
+                        cfg.notelist_compact = v;
+                    }
+                }
+                "accent" | "bg_topbar" | "bg_panel1" | "bg_panel2" | "bg_panel3"
+                    if valid_hex(value) =>
+                {
+                    let v = value.to_ascii_lowercase();
+                    match key {
+                        "accent" => cfg.accent = v,
+                        "bg_topbar" => cfg.bg_topbar = v,
+                        "bg_panel1" => cfg.bg_panel1 = v,
+                        "bg_panel2" => cfg.bg_panel2 = v,
+                        _ => cfg.bg_panel3 = v,
+                    }
+                }
                 _ => {}
             }
         }
@@ -127,12 +173,26 @@ impl UiConfig {
              notelist_width={}\n\
              sidebar_collapsed={}\n\
              notelist_collapsed={}\n\
-             font_scale={:.2}\n",
+             font_scale={:.2}\n\
+             ui_scale={:.2}\n\
+             notelist_compact={}\n\
+             accent={}\n\
+             bg_topbar={}\n\
+             bg_panel1={}\n\
+             bg_panel2={}\n\
+             bg_panel3={}\n",
             self.sidebar_width,
             self.notelist_width,
             self.sidebar_collapsed,
             self.notelist_collapsed,
             self.font_scale,
+            self.ui_scale,
+            self.notelist_compact,
+            self.accent,
+            self.bg_topbar,
+            self.bg_panel1,
+            self.bg_panel2,
+            self.bg_panel3,
         )
     }
 
@@ -166,6 +226,11 @@ impl UiConfig {
         } else {
             1.0
         };
+        self.ui_scale = if self.ui_scale.is_finite() {
+            self.ui_scale.clamp(MIN_UI_SCALE, MAX_UI_SCALE)
+        } else {
+            1.0
+        };
     }
 
     /// Change the zoom by `delta` steps (`+1` = bigger), rounded to one
@@ -193,6 +258,10 @@ mod tests {
             sidebar_collapsed: true,
             notelist_collapsed: false,
             font_scale: 1.3,
+            ui_scale: 1.2,
+            notelist_compact: true,
+            accent: "#33aaff".into(),
+            ..UiConfig::default()
         };
         assert_eq!(UiConfig::parse(&cfg.serialize()), cfg);
     }

@@ -29,8 +29,8 @@
 //!    questions for whether that's actually the desired behaviour or
 //!    whether we should `present()` the existing window instead.
 
-use gtk::prelude::*;
-use std::cell::Cell;
+use gtk::{gio, prelude::*};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 const APP_ID: &str = "org.aletheia.Aletheia";
@@ -40,7 +40,10 @@ fn main() -> glib::ExitCode {
     env_logger::init();
     log::info!("starting Aletheia v{VERSION}");
 
-    let app = gtk::Application::builder().application_id(APP_ID).build();
+    let app = gtk::Application::builder()
+        .application_id(APP_ID)
+        .flags(gio::ApplicationFlags::HANDLE_OPEN)
+        .build();
 
     // `--editUI` (alias `--edit-ui`): live-edit the UI. Creates and opens
     // ~/.config/aletheia/user.css, reloads it on every save, and outlines
@@ -71,10 +74,20 @@ fn main() -> glib::ExitCode {
         aletheia_ui::style::load();
     });
 
+    // Markdown files handed over by the file manager / `xdg-open`: each one
+    // opens fullscreen in the rendered viewer (no notes database involved).
+    app.connect_open(|app, files, _hint| {
+        for file in files {
+            aletheia_ui::mdfile::open_file(app, file);
+        }
+    });
+
+    let main_window: Rc<RefCell<Option<gtk::Window>>> = Rc::default();
     app.connect_activate(move |app| {
         // A second launch (GApplication hands it to the running instance)
-        // just brings the existing window forward.
-        if let Some(existing) = app.active_window() {
+        // just brings the notes window forward; Markdown viewer windows
+        // don't count as "the app is already open".
+        if let Some(existing) = main_window.borrow().as_ref() {
             existing.present();
             return;
         }
@@ -92,6 +105,7 @@ fn main() -> glib::ExitCode {
         let version_label = format!("v{VERSION}");
         let window = aletheia_ui::AppWindow::new(app, state, &version_label);
         window.window.present();
+        *main_window.borrow_mut() = Some(window.window.clone().upcast());
         if edit_ui.get() {
             window.enable_edit_ui();
         }

@@ -29,6 +29,8 @@ pub struct Sidebar {
     /// Magnifier in the header; `AppWindow` connects it to the note-list
     /// search.
     pub search_button: IconButton,
+    /// Gear at the bottom-left; opens the settings window.
+    pub settings_button: IconButton,
     tags_section: GtkBox,
     tags_list: GtkBox,
     on_tag: TagCallback,
@@ -38,6 +40,7 @@ impl Sidebar {
     pub fn new(state: &SharedState) -> Self {
         let widget = GtkBox::new(Orientation::Vertical, 0);
         widget.add_css_class("al-sidebar");
+        widget.add_css_class("al-ui");
         // Minimum only: the real width comes from the draggable pane handle
         // and is persisted in `ui.conf` (see `AppWindow`).
         widget.set_width_request(MIN_SIDEBAR_WIDTH);
@@ -102,6 +105,16 @@ impl Sidebar {
             .build();
         widget.append(&scroller);
 
+        let footer = GtkBox::new(Orientation::Horizontal, 0);
+        footer.set_margin_start(8);
+        footer.set_margin_end(8);
+        footer.set_margin_top(4);
+        footer.set_margin_bottom(6);
+        let settings_btn = IconButton::new(IconName::Settings);
+        settings_btn.set_tooltip("Settings (Ctrl+,)");
+        footer.append(&settings_btn.widget);
+        widget.append(&footer);
+
         // --- wire up actions ---------------------------------------------
         // "+" opens a tiny menu: top-level notebook or folder. Nested ones
         // come from the row context menu (right-click).
@@ -148,6 +161,7 @@ impl Sidebar {
             widget,
             tree,
             collapse_button: collapse_btn,
+            settings_button: settings_btn,
             search_button: search_btn,
             tags_section,
             tags_list,

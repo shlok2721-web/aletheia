@@ -37,6 +37,7 @@ impl Titlebar {
     pub fn new(app_name: &str, version_label: &str) -> Self {
         let widget = GtkBox::new(Orientation::Horizontal, 8);
         widget.add_css_class("al-titlebar");
+        widget.add_css_class("al-ui");
 
         // Dragging the titlebar should move the window, same as a native
         // HeaderBar — `gtk::WindowHandle` is the documented way to get

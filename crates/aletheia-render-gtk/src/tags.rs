@@ -117,7 +117,7 @@ pub fn build_tag_table(theme: &Theme) -> TextTagTable {
 
     add(TextTag::builder()
         .name(names::LINK)
-        .foreground(theme.link)
+        .foreground(theme.link.as_str())
         .underline(pango::Underline::Single)
         .build());
 
@@ -135,7 +135,7 @@ pub fn build_tag_table(theme: &Theme) -> TextTagTable {
 
     add(TextTag::builder()
         .name(names::LIST_MARKER)
-        .foreground(theme.accent)
+        .foreground(theme.accent.as_str())
         .weight(pango::Weight::Bold.into_glib())
         .build());
 

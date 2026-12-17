@@ -159,12 +159,74 @@ impl AppWindow {
             layout.note_list.set_visible(!ui.notelist_collapsed);
         }
 
+        // Settings window (gear button, Ctrl+,).
+        {
+            let open_settings: Rc<dyn Fn()> = {
+                let (window, state, note_list) = (window.clone(), state.clone(), note_list.clone());
+                Rc::new(move || {
+                    let (state2, nl) = (state.clone(), note_list.clone());
+                    crate::settings::open(
+                        window.upcast_ref(),
+                        &state,
+                        Rc::new(move || nl.rebuild(&state2)),
+                    );
+                })
+            };
+            let f = open_settings.clone();
+            sidebar.settings_button.widget.connect_clicked(move |_| f());
+            let action = gio::SimpleAction::new("settings", None);
+            action.connect_activate(move |_, _| open_settings());
+            app.add_action(&action);
+            app.set_accels_for_action("app.settings", &["<Ctrl>comma"]);
+        }
+
+        // Pane positions only count as a *user* change while the handle is
+        // being dragged. Compositor-driven resizes (tiling next to another
+        // window on Wayland) shrink/grow the Paned and fire position
+        // notifications too; those must not overwrite the saved widths.
+        // After such a resize (max-position changes) the saved width is
+        // re-applied, so the layout snaps back when the window grows again.
+        let drag_outer = Rc::new(Cell::new(false));
+        let drag_inner = Rc::new(Cell::new(false));
+        type Saved = fn(&Layout) -> Option<i32>;
+        let panes: [(gtk::Paned, Rc<Cell<bool>>, Saved); 2] = [
+            (outer.clone(), drag_outer.clone(), |l| {
+                let ui = l.state.ui.borrow();
+                (!ui.sidebar_collapsed).then_some(ui.sidebar_width)
+            }),
+            (inner.clone(), drag_inner.clone(), |l| {
+                let ui = l.state.ui.borrow();
+                (!ui.notelist_collapsed).then_some(ui.notelist_width)
+            }),
+        ];
+        for (paned, flag, saved) in panes {
+            let drag = gtk::GestureDrag::new();
+            drag.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let (p, f) = (paned.clone(), flag.clone());
+            drag.connect_drag_begin(move |_, x, _| {
+                // Only presses on the divider itself (±14px) start a drag.
+                f.set(((x as i32) - p.position()).abs() <= 14);
+            });
+            let f = flag.clone();
+            drag.connect_drag_end(move |_, _, _| f.set(false));
+            paned.add_controller(drag);
+
+            let l = layout.clone();
+            paned.connect_max_position_notify(move |p| {
+                if !flag.get() {
+                    if let Some(w) = saved(&l) {
+                        p.set_position(w);
+                    }
+                }
+            });
+        }
+
         // Persist drags. While a pane is collapsed its Paned position is
         // meaningless, so those notifications are ignored.
         {
-            let layout = layout.clone();
+            let (layout, dragging) = (layout.clone(), drag_outer.clone());
             outer.connect_position_notify(move |paned| {
-                if layout.state.ui.borrow().sidebar_collapsed {
+                if !dragging.get() || layout.state.ui.borrow().sidebar_collapsed {
                     return;
                 }
                 let width = paned.position().clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);
@@ -180,9 +242,9 @@ impl AppWindow {
             });
         }
         {
-            let layout = layout.clone();
+            let (layout, dragging) = (layout.clone(), drag_inner.clone());
             inner.connect_position_notify(move |paned| {
-                if layout.state.ui.borrow().notelist_collapsed {
+                if !dragging.get() || layout.state.ui.borrow().notelist_collapsed {
                     return;
                 }
                 let width = paned
