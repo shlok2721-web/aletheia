@@ -35,6 +35,21 @@ pub mod names {
     pub const MUTED: &str = "al-muted";
     pub const LIST_MARKER: &str = "al-list-marker";
     pub const TABLE_HEADER: &str = "al-table-header";
+    /// Applied to every top-level run. Created FIRST so it has the lowest
+    /// priority and every other tag can override its spacing.
+    pub const BODY: &str = "al-body";
+    /// The tiny empty paragraph inserted between two blocks (≈ a CSS
+    /// paragraph margin; much smaller than a full blank line).
+    pub const GAP: &str = "al-gap";
+    pub const CODE_PAD: &str = "al-code-pad";
+    pub const CODE_LANG: &str = "al-code-lang";
+
+    /// Deepest list level that gets its own indent tag; deeper lists reuse it.
+    pub const MAX_LIST_DEPTH: usize = 8;
+
+    pub fn list(depth: usize) -> String {
+        format!("al-list-{}", depth.min(MAX_LIST_DEPTH - 1))
+    }
 
     pub fn heading(level: u8) -> String {
         format!("al-heading-{level}")
@@ -47,14 +62,47 @@ pub fn build_tag_table(theme: &Theme) -> TextTagTable {
         table.add(&tag);
     };
 
+    // Lowest priority: generous leading between wrapped lines (the "book"
+    // feel) and a little space after each paragraph. Everything below can
+    // override these.
+    add(TextTag::builder()
+        .name(names::BODY)
+        .pixels_inside_wrap(5)
+        .pixels_below_lines(2)
+        .build());
+
     for level in 1..=6u8 {
         add(TextTag::builder()
             .name(names::heading(level))
             .weight(pango::Weight::Bold.into_glib())
             .scale(Theme::heading_scale(level))
-            .pixels_above_lines(if level <= 2 { 14 } else { 8 })
-            .pixels_below_lines(6)
+            .pixels_above_lines(if level <= 2 { 10 } else { 6 })
+            .pixels_below_lines(if level <= 2 { 4 } else { 2 })
+            .pixels_inside_wrap(2)
             .foreground(theme.text_primary)
+            .build());
+    }
+
+    // Gap paragraph between blocks: an empty line in a small font.
+    add(TextTag::builder()
+        .name(names::GAP)
+        .size_points(6.0)
+        .pixels_above_lines(0)
+        .pixels_below_lines(0)
+        .pixels_inside_wrap(0)
+        .build());
+
+    // One tag per nesting level. Hanging indent: the marker sits at
+    // `left_margin + indent`, wrapped lines align under the text. Created in
+    // ascending order so deeper levels win on priority.
+    for depth in 0..names::MAX_LIST_DEPTH {
+        let hang = 22;
+        add(TextTag::builder()
+            .name(names::list(depth))
+            .left_margin(hang + 24 * depth as i32 + 4)
+            .indent(-hang)
+            .pixels_below_lines(3)
+            .pixels_inside_wrap(4)
             .build());
     }
 
@@ -103,16 +151,48 @@ pub fn build_tag_table(theme: &Theme) -> TextTagTable {
         .foreground(theme.code_fg)
         .build());
 
+    // Code blocks: `paragraph_background` paints the whole line width (not
+    // just behind glyphs), so consecutive lines read as one solid block like
+    // a <pre>. Wrapping stays on so a long line never makes the whole note
+    // scroll sideways.
     add(TextTag::builder()
         .name(names::CODE_BLOCK)
         .family(theme.monospace_family)
-        .background(theme.code_bg)
+        .paragraph_background(theme.code_bg)
         .foreground(theme.code_fg)
-        .left_margin(12)
-        .right_margin(12)
-        .pixels_above_lines(8)
-        .pixels_below_lines(8)
-        .wrap_mode(gtk::WrapMode::None)
+        .scale(0.92)
+        .left_margin(16)
+        .right_margin(16)
+        .pixels_above_lines(0)
+        .pixels_below_lines(0)
+        .pixels_inside_wrap(2)
+        .wrap_mode(gtk::WrapMode::WordChar)
+        .build());
+
+    // Top / bottom padding lines of a code block (also hosts the language
+    // label).
+    add(TextTag::builder()
+        .name(names::CODE_PAD)
+        .paragraph_background(theme.code_bg)
+        .size_points(5.0)
+        .left_margin(16)
+        .right_margin(16)
+        .pixels_above_lines(0)
+        .pixels_below_lines(0)
+        .pixels_inside_wrap(0)
+        .build());
+
+    add(TextTag::builder()
+        .name(names::CODE_LANG)
+        .family(theme.monospace_family)
+        .paragraph_background(theme.code_bg)
+        .foreground(theme.text_muted)
+        .size_points(8.0)
+        .left_margin(16)
+        .right_margin(16)
+        .pixels_above_lines(4)
+        .pixels_below_lines(0)
+        .pixels_inside_wrap(0)
         .build());
 
     add(TextTag::builder()
@@ -121,11 +201,16 @@ pub fn build_tag_table(theme: &Theme) -> TextTagTable {
         .underline(pango::Underline::Single)
         .build());
 
+    // Quote: indented, softly tinted full-width panel, muted-but-readable
+    // text (no italics by default; authors can still use *emphasis*).
     add(TextTag::builder()
         .name(names::BLOCKQUOTE)
-        .left_margin(18)
-        .foreground(theme.text_muted)
-        .style(pango::Style::Italic)
+        .left_margin(22)
+        .right_margin(14)
+        .paragraph_background(theme.quote_bg)
+        .foreground(theme.quote_fg)
+        .pixels_above_lines(2)
+        .pixels_below_lines(2)
         .build());
 
     add(TextTag::builder()

@@ -27,6 +27,9 @@ pub struct Theme {
     pub highlight_bg: &'static str,
     pub highlight_fg: &'static str,
     pub table_border: &'static str,
+    /// Blockquote panel background / text.
+    pub quote_bg: &'static str,
+    pub quote_fg: &'static str,
     /// Base font size in Pango units-free "points" (as used by
     /// `PangoFontDescription`/`gtk::TextTag::set_size_points`).
     pub base_size_pt: f64,
@@ -52,6 +55,8 @@ impl Theme {
             highlight_bg: "#4a3a20",
             highlight_fg: "#f3dcb8",
             table_border: "#2c2c28",
+            quote_bg: "#16160f",
+            quote_fg: "#b4b4ae",
             base_size_pt: 11.5,
             monospace_family: "JetBrains Mono, Fira Code, DejaVu Sans Mono, monospace",
         }

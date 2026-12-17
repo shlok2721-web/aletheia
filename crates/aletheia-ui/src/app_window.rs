@@ -326,23 +326,34 @@ impl AppWindow {
 
         // Settings window (gear button, Ctrl+,).
         {
-            let open_settings: Rc<dyn Fn()> = {
+            let open_settings: Rc<dyn Fn(crate::settings::Page)> = {
                 let (window, state, note_list) = (window.clone(), state.clone(), note_list.clone());
-                Rc::new(move || {
+                Rc::new(move |page| {
                     let (state2, nl) = (state.clone(), note_list.clone());
-                    crate::settings::open(
+                    crate::settings::open_page(
                         window.upcast_ref(),
                         &state,
                         Rc::new(move || nl.rebuild(&state2)),
+                        page,
                     );
                 })
             };
             let f = open_settings.clone();
-            sidebar.settings_button.widget.connect_clicked(move |_| f());
+            sidebar
+                .settings_button
+                .widget
+                .connect_clicked(move |_| f(crate::settings::Page::General));
+            let f = open_settings.clone();
             let action = gio::SimpleAction::new("settings", None);
-            action.connect_activate(move |_, _| open_settings());
+            action.connect_activate(move |_, _| f(crate::settings::Page::General));
             app.add_action(&action);
             app.set_accels_for_action("app.settings", &["<Ctrl>comma"]);
+
+            // Ctrl+/ (or Ctrl+?) jumps straight to the shortcuts page.
+            let action = gio::SimpleAction::new("shortcuts", None);
+            action.connect_activate(move |_, _| open_settings(crate::settings::Page::Shortcuts));
+            app.add_action(&action);
+            app.set_accels_for_action("app.shortcuts", &["<Ctrl>slash", "<Ctrl>question"]);
         }
 
         // --- keep each handle at the width the USER chose ---------------------

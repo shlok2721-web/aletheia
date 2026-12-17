@@ -17,6 +17,7 @@
 //! - [`notelist`] — note list for the selected notebook (middle column).
 //! - [`editor`] — title/breadcrumb/body/toolbar (right column, the most
 //!   intricate panel).
+//! - [`shortcuts`] — the Settings → Keyboard shortcuts page and its data.
 //! - [`widgets`] — small shared widget constructors (`IconButton`,
 //!   `version_badge`).
 //! - [`actions`] — app-wide `GAction`s (quit, new-note) and accelerators.
@@ -40,6 +41,7 @@ pub mod editor;
 pub mod mdfile;
 pub mod notelist;
 pub mod settings;
+pub mod shortcuts;
 pub mod sidebar;
 pub mod state;
 pub mod style;

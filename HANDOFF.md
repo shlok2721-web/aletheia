@@ -14,6 +14,27 @@ whatever errors come up.** That is expected, not a sign anything is
 fundamentally wrong. See "Most likely first compile errors" below for a
 prioritized list of exactly where to look.
 
+## Rendering + shortcuts pass (NOT compiled)
+
+Source-only edits; first step is still `cargo build --workspace`.
+- `aletheia-render-gtk/src/layout.rs` (new, GTK-free, unit-tested): column
+  width fitting / drag maths.
+- `buffer.rs`: tables are now a scrolled, full-width grid of wrapping labels
+  with draggable column borders (drag on the overlay, double-click a handle to
+  re-fit; widths remembered per session in `col_memory`). Rules (`---`, and the
+  line under H1/H2) are `GtkSeparator`s sized to the visible width by a tick
+  callback (`fit_hooks`). Code blocks use `paragraph_background` (full-width
+  panel + language caption). Lists use per-depth hanging-indent tags instead of
+  space indentation. Block gaps are a tiny empty paragraph (`al-gap`).
+- `tags.rs` / `theme.rs` / `style.css`: spacing, quote panel, table + keycap CSS.
+- `aletheia-ui/src/shortcuts.rs` + `settings.rs`: Settings is now a sidebar
+  window (General / Keyboard shortcuts); `Ctrl+/` opens the shortcuts page.
+  Keep `shortcuts::GROUPS` in sync when adding a shortcut.
+- Things to eyeball first when it compiles: tab-after-bullet alignment
+  (`•\t` with negative indent), `paragraph_background` on the bottom padding
+  line of code blocks, and that table label heights wrap correctly inside the
+  text-view anchor.
+
 ## Latest pass: stack-overflow fix + feature completion (NOT compiled)
 
 **The crash.** `aletheia-markdown/src/block.rs::parse_list` computed an

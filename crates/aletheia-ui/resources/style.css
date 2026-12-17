@@ -514,23 +514,64 @@ window.al-dialog button {
 
 
 /* Native rich-content widgets attached to the rendered note TextView. */
-.al-render-table {
-  margin: 7px 0;
-  border-spacing: 1px;
+
+/* Horizontal rules: full visible width (sized from Rust). */
+separator.al-render-hr {
+  min-height: 2px;
+  margin: 14px 0 12px 0;
+  background-color: alpha(@al_text_muted, 0.40);
+  border: none;
+  border-radius: 1px;
 }
-.al-render-table-cell {
+separator.al-render-hr-soft {
+  min-height: 1px;
+  margin: 2px 0 6px 0;
+  background-color: alpha(@al_text_muted, 0.28);
+  border: none;
+}
+
+/* Tables: one rounded, bordered frame; cells share 1px rules (no doubled
+ * borders), a heavier rule under the header and soft zebra striping. */
+scrolledwindow.al-render-table-frame {
+  margin: 6px 0;
+  border: 1px solid alpha(@al_text_muted, 0.35);
+  border-radius: 8px;
+  overflow: hidden;
   background-color: @al_bg_panel_alt;
-  border: 1px solid @al_border;
-  border-radius: 5px;
 }
-.al-render-table-header {
-  background-color: @al_bg_raised;
+.al-render-table {
+  border-spacing: 0;
 }
-.al-render-table-label {
+label.al-tc {
   color: @al_text;
+  font-size: 11pt;
+  padding: 9px 13px;
+  border-right: 1px solid alpha(@al_text_muted, 0.22);
+  border-bottom: 1px solid alpha(@al_text_muted, 0.22);
 }
-.al-render-table-header-label {
+label.al-tc-lastcol {
+  border-right: none;
+}
+label.al-tc-lastrow {
+  border-bottom: none;
+}
+label.al-tc-head {
   font-weight: 700;
+  background-color: @al_bg_raised;
+  border-bottom: 2px solid alpha(@al_accent, 0.55);
+}
+label.al-tc-alt {
+  background-color: alpha(@al_bg_raised, 0.45);
+}
+label.al-tc link {
+  color: @al_accent;
+}
+.al-col-handle {
+  min-width: 10px;
+  background-color: transparent;
+}
+.al-col-handle:hover {
+  background-color: alpha(@al_accent, 0.55);
 }
 .al-render-image-holder {
   padding: 7px 0;
@@ -554,4 +595,32 @@ window.al-dialog button {
   color: #1a0f0a;
   background-color: @al_accent;
   border-radius: 6px;
+}
+
+/* Settings → Keyboard shortcuts */
+.al-shortcut-group {
+  color: @al_accent;
+  font-size: 8.5pt;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  margin: 16px 0 4px 0;
+}
+.al-shortcut-row {
+  padding: 5px 4px;
+  border-bottom: 1px solid alpha(@al_border, 0.7);
+}
+label.al-keycap {
+  font-family: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", monospace;
+  font-size: 9pt;
+  color: @al_text;
+  background-color: @al_bg_raised;
+  border: 1px solid @al_border;
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  padding: 1px 7px;
+  min-width: 14px;
+}
+label.al-keycap-plus {
+  color: @al_text_faint;
+  font-size: 8pt;
 }

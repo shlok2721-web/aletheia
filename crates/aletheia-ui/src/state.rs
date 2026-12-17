@@ -224,6 +224,7 @@ A calm place for your notes. Everything is stored locally in one SQLite file.
 - **Panels** — `Ctrl+1` toggles notebooks; `Ctrl+2` toggles the notes list
 - **Zoom** — `Ctrl++` / `Ctrl+-`; reset with `Ctrl+0`
 - **Fullscreen** — `F11`; **quit** — `Ctrl+Q`
+- **All shortcuts** — `Ctrl+/`, or Settings → Keyboard shortcuts
 - Right-click a notebook, note or tag for more actions
 
 ## Writing shortcuts
@@ -242,7 +243,9 @@ Insert a local image with `Ctrl+Shift+I`. In Preview, drag the small `↘` handl
 on an image to resize it; the width is saved in the note. The note references
 the selected image file rather than copying it into the notes database.
 
-Markdown pipe tables and common safe HTML tables render in Preview. Common
+Markdown pipe tables and common safe HTML tables render in Preview, filling the
+window width. Drag a column border to resize it; double-click a border to fit
+the window again. Common
 HTML headings, paragraphs, lists, blockquotes, links, images, code blocks and
 inline formatting are also supported.
 

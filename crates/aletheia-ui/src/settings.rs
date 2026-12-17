@@ -1,6 +1,8 @@
-//! Settings window: accent + per-element background colors (hex), chrome
-//! scale and the compact note list. Every change applies live and is saved
-//! to `ui.conf` immediately (the file is a few hundred bytes).
+//! Settings window with two pages (sidebar on the left):
+//! - **General** — accent + per-element background colors (hex), chrome
+//!   scale and the compact note list. Every change applies live and is
+//!   saved to `ui.conf` immediately (the file is a few hundred bytes).
+//! - **Keyboard shortcuts** — the searchable list from [`crate::shortcuts`].
 
 use crate::config::{valid_hex, UiConfig, MAX_UI_SCALE, MIN_UI_SCALE};
 use crate::state::SharedState;
@@ -9,8 +11,24 @@ use gtk::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+/// Which page the window should show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    General,
+    Shortcuts,
+}
+
+impl Page {
+    fn name(self) -> &'static str {
+        match self {
+            Page::General => "general",
+            Page::Shortcuts => "shortcuts",
+        }
+    }
+}
+
 thread_local! {
-    static OPEN: RefCell<Option<gtk::Window>> = const { RefCell::new(None) };
+    static OPEN: RefCell<Option<(gtk::Window, gtk::Stack)>> = const { RefCell::new(None) };
 }
 
 type Field = (&'static str, fn(&mut UiConfig) -> &mut String);
@@ -31,15 +49,27 @@ fn to_hex(c: &gdk::RGBA) -> String {
 /// Open (or raise) the settings window. `on_list_change` rebuilds panel 2
 /// after the compact toggle.
 pub fn open(parent: &gtk::Window, state: &SharedState, on_list_change: Rc<dyn Fn()>) {
-    if let Some(w) = OPEN.with(|o| o.borrow().clone()) {
+    open_page(parent, state, on_list_change, Page::General);
+}
+
+/// Like [`open`], but shows `page` (also when the window is already open).
+pub fn open_page(
+    parent: &gtk::Window,
+    state: &SharedState,
+    on_list_change: Rc<dyn Fn()>,
+    page: Page,
+) {
+    if let Some((w, stack)) = OPEN.with(|o| o.borrow().clone()) {
+        stack.set_visible_child_name(page.name());
         w.present();
         return;
     }
     let win = gtk::Window::builder()
         .title("Settings")
         .transient_for(parent)
-        .default_width(380)
-        .resizable(false)
+        .default_width(720)
+        .default_height(560)
+        .resizable(true)
         .build();
     let grid = gtk::Grid::builder()
         .row_spacing(10)
@@ -169,7 +199,7 @@ pub fn open(parent: &gtk::Window, state: &SharedState, on_list_change: Rc<dyn Fn
 
     row += 1;
     let hint = gtk::Label::builder()
-        .label("Editor text size: Ctrl +  /  Ctrl −  /  Ctrl 0")
+        .label("Editor text size: Ctrl +  /  Ctrl −  /  Ctrl 0   ·   All shortcuts: Ctrl /")
         .css_classes(["dim-label"])
         .halign(gtk::Align::Start)
         .build();
@@ -192,12 +222,33 @@ pub fn open(parent: &gtk::Window, state: &SharedState, on_list_change: Rc<dyn Fn
     }
     grid.attach(&reset, 0, row, 3, 1);
 
-    win.set_child(Some(&grid));
+    // --- pages --------------------------------------------------------------
+    let general = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .child(&grid)
+        .build();
+    let stack = gtk::Stack::builder().hexpand(true).vexpand(true).build();
+    stack.add_titled(&general, Some(Page::General.name()), "General");
+    stack.add_titled(
+        &crate::shortcuts::build_page(),
+        Some(Page::Shortcuts.name()),
+        "Keyboard shortcuts",
+    );
+    stack.set_visible_child_name(page.name());
+
+    let sidebar = gtk::StackSidebar::builder().stack(&stack).build();
+    sidebar.set_width_request(190);
+    let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    root.append(&sidebar);
+    root.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+    root.append(&stack);
+
+    win.set_child(Some(&root));
     win.connect_close_request(|w| {
         OPEN.with(|o| o.borrow_mut().take());
         w.destroy();
         glib::Propagation::Stop
     });
-    OPEN.with(|o| *o.borrow_mut() = Some(win.clone()));
+    OPEN.with(|o| *o.borrow_mut() = Some((win.clone(), stack.clone())));
     win.present();
 }

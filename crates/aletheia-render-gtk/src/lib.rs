@@ -34,6 +34,7 @@
 //!   the actual rendered widget.
 
 pub mod buffer;
+pub mod layout;
 pub mod tags;
 pub mod theme;
 
