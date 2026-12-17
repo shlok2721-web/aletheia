@@ -926,7 +926,9 @@ fn decode_html_entities_blocks(blocks: &mut [Block]) {
                 }
             }
             Block::Table { header, rows, .. } => {
-                decode_html_entities_inlines(header);
+                for cell in header {
+                    decode_html_entities_inlines(cell);
+                }
                 for row in rows {
                     for cell in row {
                         decode_html_entities_inlines(cell);
