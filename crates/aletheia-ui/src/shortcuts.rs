@@ -110,20 +110,17 @@ pub const GROUPS: &[Group] = &[
         title: "Tables (read mode, mouse)",
         items: &[
             s("Resize a column", &["Drag a column border"]),
-            s("Reset columns to fit the window", &["Double-click a border"]),
+            s(
+                "Reset columns to fit the window",
+                &["Double-click a border"],
+            ),
         ],
     },
 ];
 
 /// Words that identify a shortcut for the filter box (lower-case).
 fn haystack(group: &Group, item: &Shortcut) -> String {
-    format!(
-        "{} {} {}",
-        group.title,
-        item.action,
-        item.keys.join(" ")
-    )
-    .to_lowercase()
+    format!("{} {} {}", group.title, item.action, item.keys.join(" ")).to_lowercase()
 }
 
 fn keycap_row(combo: &str) -> gtk::Box {

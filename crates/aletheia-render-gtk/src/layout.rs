@@ -76,10 +76,7 @@ pub fn fit_widths(weights: &[f64], avail: i32, min_col: i32) -> Vec<i32> {
     // is exactly `avail`.
     let diff = avail - out.iter().sum::<i32>();
     if diff != 0 {
-        if let Some(i) = (0..n)
-            .filter(|&i| !pinned[i])
-            .max_by_key(|&i| out[i])
-        {
+        if let Some(i) = (0..n).filter(|&i| !pinned[i]).max_by_key(|&i| out[i]) {
             out[i] = (out[i] + diff).max(min_col);
         }
     }

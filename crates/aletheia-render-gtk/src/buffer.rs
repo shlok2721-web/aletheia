@@ -369,9 +369,10 @@ impl MarkdownBuffer {
             .filter(|w| w.len() == cols)
             .cloned();
         let manual = Rc::new(Cell::new(saved.is_some()));
-        let widths: Rc<RefCell<Vec<i32>>> = Rc::new(RefCell::new(saved.unwrap_or_else(|| {
-            layout::fit_widths(&weights, self.current_avail(), MIN_COL_WIDTH)
-        })));
+        let widths: Rc<RefCell<Vec<i32>>> =
+            Rc::new(RefCell::new(saved.unwrap_or_else(|| {
+                layout::fit_widths(&weights, self.current_avail(), MIN_COL_WIDTH)
+            })));
         let avail = Rc::new(Cell::new(self.current_avail()));
 
         // --- cells ---------------------------------------------------------
@@ -516,9 +517,7 @@ impl MarkdownBuffer {
             drag.connect_drag_begin(move |_, x, _| {
                 claimed.set(false);
                 let w = widths.borrow();
-                target.set(
-                    layout::boundary_hit(&w, x, layout::GRAB_TOLERANCE).map(|i| (i, w[i])),
-                );
+                target.set(layout::boundary_hit(&w, x, layout::GRAB_TOLERANCE).map(|i| (i, w[i])));
             });
         }
         {
@@ -573,8 +572,7 @@ impl MarkdownBuffer {
                 if n_press == 2 {
                     manual.set(false);
                     memory.borrow_mut().remove(&key);
-                    *widths.borrow_mut() =
-                        layout::fit_widths(&weights, avail.get(), MIN_COL_WIDTH);
+                    *widths.borrow_mut() = layout::fit_widths(&weights, avail.get(), MIN_COL_WIDTH);
                     apply();
                 }
             });
@@ -808,7 +806,12 @@ impl MarkdownBuffer {
     }
 
     /// Anchor `widget` in the buffer at `iter` (its own paragraph).
-    fn insert_widget(&self, view: &gtk::TextView, widget: &impl IsA<gtk::Widget>, iter: &mut TextIter) {
+    fn insert_widget(
+        &self,
+        view: &gtk::TextView,
+        widget: &impl IsA<gtk::Widget>,
+        iter: &mut TextIter,
+    ) {
         let anchor = self.buffer.create_child_anchor(iter);
         view.add_child_at_anchor(widget, &anchor);
         *iter = self.buffer.end_iter();
