@@ -49,11 +49,16 @@ pub fn run(conn: &Connection) -> StorageResult<()> {
             continue;
         }
         log::info!("applying migration {version}");
-        conn.execute_batch(sql)?;
-        conn.execute(
+        // Apply the migration and record it atomically: if anything fails,
+        // nothing is left half-created (which would make the next launch
+        // fail with "table ... already exists").
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(sql)?;
+        tx.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
             rusqlite::params![version, chrono::Utc::now().to_rfc3339()],
         )?;
+        tx.commit()?;
     }
     Ok(())
 }

@@ -12,7 +12,7 @@
 
 PRAGMA foreign_keys = ON;
 
-CREATE TABLE notebooks (
+CREATE TABLE IF NOT EXISTS notebooks (
     id          TEXT PRIMARY KEY,
     parent_id   TEXT REFERENCES notebooks(id) ON DELETE CASCADE,
     name        TEXT NOT NULL,
@@ -20,9 +20,9 @@ CREATE TABLE notebooks (
     sort_order  INTEGER NOT NULL DEFAULT 0,
     icon        TEXT
 );
-CREATE INDEX idx_notebooks_parent ON notebooks(parent_id);
+CREATE INDEX IF NOT EXISTS idx_notebooks_parent ON notebooks(parent_id);
 
-CREATE TABLE notes (
+CREATE TABLE IF NOT EXISTS notes (
     id            TEXT PRIMARY KEY,
     notebook_id   TEXT REFERENCES notebooks(id) ON DELETE SET NULL,
     title         TEXT NOT NULL,
@@ -33,21 +33,21 @@ CREATE TABLE notes (
     updated_at    TEXT NOT NULL,
     manual_order  INTEGER
 );
-CREATE INDEX idx_notes_notebook ON notes(notebook_id);
-CREATE INDEX idx_notes_updated_at ON notes(updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notes_notebook ON notes(notebook_id);
+CREATE INDEX IF NOT EXISTS idx_notes_updated_at ON notes(updated_at DESC);
 
-CREATE TABLE tags (
+CREATE TABLE IF NOT EXISTS tags (
     id     TEXT PRIMARY KEY,
     name   TEXT NOT NULL UNIQUE,
     color  TEXT
 );
 
-CREATE TABLE note_tags (
+CREATE TABLE IF NOT EXISTS note_tags (
     note_id  TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
     tag_id   TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
     PRIMARY KEY (note_id, tag_id)
 );
-CREATE INDEX idx_note_tags_tag ON note_tags(tag_id);
+CREATE INDEX IF NOT EXISTS idx_note_tags_tag ON note_tags(tag_id);
 
 -- Full text search over title + body. Deliberately a plain (non
 -- "external content", non "contentless") FTS5 table: it stores its own
@@ -56,14 +56,12 @@ CREATE INDEX idx_note_tags_tag ON note_tags(tag_id);
 -- `search.rs::index_note` / `remove_note`), with no rowid bookkeeping
 -- protocol to get right. `note_id` is UNINDEXED (not tokenized/searched,
 -- just carried along so a search hit can be mapped back to a `NoteId`).
-CREATE VIRTUAL TABLE notes_fts USING fts5(
+CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
     note_id UNINDEXED,
     title,
     body,
     tokenize = 'unicode61 remove_diacritics 2'
 );
 
-CREATE TABLE schema_migrations (
-    version      INTEGER PRIMARY KEY,
-    applied_at   TEXT NOT NULL
-);
+-- NOTE: `schema_migrations` is created by the runner in migrations.rs
+-- (before any migration runs), so it must not be created here.
