@@ -81,18 +81,46 @@ impl Toolbar {
             IconName::Highlighter,
             "Highlight (Ctrl+Shift+M)",
         );
-        add(Action::Superscript, IconName::Superscript, "Superscript (Ctrl+Alt+S)");
-        add(Action::Subscript, IconName::Subscript, "Subscript (Ctrl+Alt+L)");
+        add(
+            Action::Superscript,
+            IconName::Superscript,
+            "Superscript (Ctrl+Alt+S)",
+        );
+        add(
+            Action::Subscript,
+            IconName::Subscript,
+            "Subscript (Ctrl+Alt+L)",
+        );
         separator(&widget);
         add(Action::Link, IconName::Link, "Link (Ctrl+K)");
-        add(Action::Image, IconName::Frame, "Insert image (Ctrl+Shift+I)");
-        add(Action::ListBullet, IconName::ListBullet, "Bulleted list (Ctrl+Shift+L)");
-        add(Action::ListOrdered, IconName::ListOrdered, "Numbered list (Ctrl+Shift+O)");
-        add(Action::ListTask, IconName::ListTask, "Task list (Ctrl+Shift+T)");
+        add(
+            Action::Image,
+            IconName::Frame,
+            "Insert image (Ctrl+Shift+I)",
+        );
+        add(
+            Action::ListBullet,
+            IconName::ListBullet,
+            "Bulleted list (Ctrl+Shift+L)",
+        );
+        add(
+            Action::ListOrdered,
+            IconName::ListOrdered,
+            "Numbered list (Ctrl+Shift+O)",
+        );
+        add(
+            Action::ListTask,
+            IconName::ListTask,
+            "Task list (Ctrl+Shift+T)",
+        );
         add(Action::Quote, IconName::Blockquote, "Quote (Ctrl+Shift+Q)");
         separator(&widget);
         add(Action::Code, IconName::Code, "Inline code (Ctrl+backtick)");
-        add(Action::CodeBlock, IconName::CodeBlock, "Code block (Ctrl+Alt+C)");
+        add(
+            Action::CodeBlock,
+            IconName::CodeBlock,
+            "Code block (Ctrl+Alt+C)",
+        );
         add(Action::Table, IconName::Table, "Insert table (Ctrl+Alt+T)");
         add(Action::Divider, IconName::Divider, "Divider (Ctrl+Shift+D)");
         separator(&widget);

@@ -463,9 +463,7 @@ fn is_table_delimiter_row(line: &str) -> bool {
     let cells = split_table_row(line);
     !cells.is_empty()
         && cells.iter().all(|cell| {
-            !cell.is_empty()
-                && cell.contains('-')
-                && cell.chars().all(|ch| matches!(ch, '-' | ':'))
+            !cell.is_empty() && cell.contains('-') && cell.chars().all(|ch| matches!(ch, '-' | ':'))
         })
 }
 
@@ -540,19 +538,39 @@ fn is_html_block_start(line: &str) -> bool {
 fn is_supported_html_block(name: &str) -> bool {
     matches!(
         name,
-        "p" | "div" | "section" | "article" | "main" | "nav" | "header" | "footer"
-            | "aside" | "figure" | "figcaption" | "details" | "summary" | "address" | "caption"
-            | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote" | "ul" | "ol"
-            | "dl" | "dt" | "dd" | "pre" | "table" | "hr"
+        "p" | "div"
+            | "section"
+            | "article"
+            | "main"
+            | "nav"
+            | "header"
+            | "footer"
+            | "aside"
+            | "figure"
+            | "figcaption"
+            | "details"
+            | "summary"
+            | "address"
+            | "caption"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "blockquote"
+            | "ul"
+            | "ol"
+            | "dl"
+            | "dt"
+            | "dd"
+            | "pre"
+            | "table"
+            | "hr"
     )
 }
 
-fn parse_html_block(
-    lines: &[&str],
-    i: &mut usize,
-    end: usize,
-    min_indent: usize,
-) -> Vec<Block> {
+fn parse_html_block(lines: &[&str], i: &mut usize, end: usize, min_indent: usize) -> Vec<Block> {
     let first = strip_indent(lines[*i], min_indent).trim_start();
     let Some((name, _, open_end, self_closing)) = html_tag_token(first, 0) else {
         return vec![Block::Paragraph(parse_inline(first))];
@@ -604,7 +622,9 @@ fn parse_html_fragment(source: &str) -> Vec<Block> {
     let mut cursor = 0usize;
     while cursor < source.len() {
         while cursor < source.len() {
-            let Some(ch) = source[cursor..].chars().next() else { break };
+            let Some(ch) = source[cursor..].chars().next() else {
+                break;
+            };
             if !ch.is_whitespace() {
                 break;
             }
@@ -645,7 +665,10 @@ fn parse_html_fragment(source: &str) -> Vec<Block> {
         let is_block = is_supported_html_block(&name);
         if !is_block {
             // Keep inline markup together with its surrounding paragraph.
-            let end = source[open..].find('\n').map(|n| open + n).unwrap_or(source.len());
+            let end = source[open..]
+                .find('\n')
+                .map(|n| open + n)
+                .unwrap_or(source.len());
             let part = source[open..end].trim();
             if !part.is_empty() {
                 blocks.extend(parse_html_blocks(part));
@@ -666,7 +689,10 @@ fn parse_html_fragment(source: &str) -> Vec<Block> {
         }
         let Some((inner, after)) = html_element_inner(source, open, open_end, &name) else {
             // Incomplete HTML while typing: preserve it as plain text.
-            let end = source[open..].find('\n').map(|n| open + n).unwrap_or(source.len());
+            let end = source[open..]
+                .find('\n')
+                .map(|n| open + n)
+                .unwrap_or(source.len());
             blocks.extend(parse_html_blocks(source[open..end].trim()));
             cursor = end;
             continue;
@@ -678,35 +704,51 @@ fn parse_html_fragment(source: &str) -> Vec<Block> {
             }
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
                 let level = name[1..].parse::<u8>().unwrap_or(1);
-                blocks.push(Block::Heading { level, inline: parse_html_inline(inner.trim()) });
+                blocks.push(Block::Heading {
+                    level,
+                    inline: parse_html_inline(inner.trim()),
+                });
             }
             "blockquote" => blocks.push(Block::BlockQuote(parse_html_fragment(inner))),
-            "div" | "section" | "article" | "main" | "nav" | "header" | "footer"
-            | "aside" | "figure" | "details" | "dl" => {
+            "div" | "section" | "article" | "main" | "nav" | "header" | "footer" | "aside"
+            | "figure" | "details" | "dl" => {
                 blocks.extend(parse_html_fragment(inner));
             }
             "figcaption" | "address" | "dd" | "caption" => {
                 blocks.push(Block::Paragraph(parse_html_inline(inner.trim())));
             }
             "summary" | "dt" => {
-                blocks.push(Block::Heading { level: 4, inline: parse_html_inline(inner.trim()) });
+                blocks.push(Block::Heading {
+                    level: 4,
+                    inline: parse_html_inline(inner.trim()),
+                });
             }
             "ul" | "ol" => {
                 let mut items = Vec::new();
                 for (li_inner, _) in html_elements_named(inner, "li") {
                     let item_blocks = parse_html_fragment(li_inner);
                     items.push(ListItem {
-                        blocks: if item_blocks.is_empty() { vec![Block::Paragraph(Vec::new())] } else { item_blocks },
+                        blocks: if item_blocks.is_empty() {
+                            vec![Block::Paragraph(Vec::new())]
+                        } else {
+                            item_blocks
+                        },
                         checked: None,
                     });
                 }
                 if !items.is_empty() {
                     let kind = if name == "ol" {
-                        ListKind::Ordered { start: attrs.get("start").and_then(|v| v.parse().ok()).unwrap_or(1) }
+                        ListKind::Ordered {
+                            start: attrs.get("start").and_then(|v| v.parse().ok()).unwrap_or(1),
+                        }
                     } else {
                         ListKind::Unordered
                     };
-                    blocks.push(Block::List { kind, tight: true, items });
+                    blocks.push(Block::List {
+                        kind,
+                        tight: true,
+                        items,
+                    });
                 }
             }
             "pre" => {
@@ -718,13 +760,20 @@ fn parse_html_fragment(source: &str) -> Vec<Block> {
                     .and_then(|(_, tag)| html_attributes(tag).remove("class"))
                     .or_else(|| attrs.get("class").cloned());
                 let lang = code_class.as_deref().and_then(|value| {
-                    value.split_whitespace().find_map(|part| part.strip_prefix("language-").map(str::to_string))
+                    value
+                        .split_whitespace()
+                        .find_map(|part| part.strip_prefix("language-").map(str::to_string))
                 });
-                blocks.push(Block::CodeBlock { lang, code: code.trim_matches('\n').to_string() });
+                blocks.push(Block::CodeBlock {
+                    lang,
+                    code: code.trim_matches('\n').to_string(),
+                });
             }
             "table" => {
                 if let Some(table) = parse_html_table(inner) {
-                    if let Some((caption, _)) = html_elements_named(inner, "caption").into_iter().next() {
+                    if let Some((caption, _)) =
+                        html_elements_named(inner, "caption").into_iter().next()
+                    {
                         blocks.push(Block::Paragraph(parse_html_inline(caption.trim())));
                     }
                     blocks.push(table);
@@ -742,27 +791,37 @@ fn parse_html_fragment(source: &str) -> Vec<Block> {
 /// Return `(lowercase tag name, is closing, byte after >, self-closing)`.
 fn html_tag_token(source: &str, start: usize) -> Option<(String, bool, usize, bool)> {
     let bytes = source.as_bytes();
-    if bytes.get(start) != Some(&b'<') { return None; }
+    if bytes.get(start) != Some(&b'<') {
+        return None;
+    }
     let mut i = start + 1;
     let closing = bytes.get(i) == Some(&b'/');
-    if closing { i += 1; }
+    if closing {
+        i += 1;
+    }
     let name_start = i;
-    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'-') { i += 1; }
-    if i == name_start { return None; }
+    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'-') {
+        i += 1;
+    }
+    if i == name_start {
+        return None;
+    }
     let name = source[name_start..i].to_ascii_lowercase();
     let mut quote = None;
     let mut self_closing = false;
     while i < bytes.len() {
         let b = bytes[i];
         if let Some(q) = quote {
-            if b == q { quote = None; }
+            if b == q {
+                quote = None;
+            }
         } else {
             match b {
                 b'\'' | b'"' => quote = Some(b),
                 b'>' => {
                     self_closing = source[start..i].trim_end().ends_with('/');
                     return Some((name, closing, i + 1, self_closing));
-                },
+                }
                 _ => {}
             }
         }
@@ -780,7 +839,9 @@ fn html_element_inner<'a>(
     let mut depth = 1usize;
     let mut cursor = open_end;
     while cursor < source.len() {
-        let Some(offset) = source[cursor..].find('<') else { return None };
+        let Some(offset) = source[cursor..].find('<') else {
+            return None;
+        };
         let at = cursor + offset;
         let Some((tag, closing, tag_end, self_closing)) = html_tag_token(source, at) else {
             cursor = at + 1;
@@ -806,7 +867,9 @@ fn html_elements_named<'a>(source: &'a str, wanted: &str) -> Vec<(&'a str, &'a s
     let mut result = Vec::new();
     let mut cursor = 0usize;
     while cursor < source.len() {
-        let Some(offset) = source[cursor..].find('<') else { break };
+        let Some(offset) = source[cursor..].find('<') else {
+            break;
+        };
         let open = cursor + offset;
         let Some((name, closing, open_end, self_closing)) = html_tag_token(source, open) else {
             cursor = open + 1;
@@ -826,31 +889,60 @@ fn html_elements_named<'a>(source: &'a str, wanted: &str) -> Vec<(&'a str, &'a s
 
 fn html_attributes(tag: &str) -> std::collections::HashMap<String, String> {
     let mut attrs = std::collections::HashMap::new();
-    let Some(end) = tag.find('>') else { return attrs };
-    let mut i = tag[1..].find(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>').map(|n| n + 1).unwrap_or(end);
+    let Some(end) = tag.find('>') else {
+        return attrs;
+    };
+    let mut i = tag[1..]
+        .find(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>')
+        .map(|n| n + 1)
+        .unwrap_or(end);
     while i < end {
-        while i < end && (tag.as_bytes()[i].is_ascii_whitespace() || tag.as_bytes()[i] == b'/') { i += 1; }
+        while i < end && (tag.as_bytes()[i].is_ascii_whitespace() || tag.as_bytes()[i] == b'/') {
+            i += 1;
+        }
         let start = i;
-        while i < end && (tag.as_bytes()[i].is_ascii_alphanumeric() || matches!(tag.as_bytes()[i], b'-' | b'_' | b':')) { i += 1; }
-        if start == i { i += 1; continue; }
+        while i < end
+            && (tag.as_bytes()[i].is_ascii_alphanumeric()
+                || matches!(tag.as_bytes()[i], b'-' | b'_' | b':'))
+        {
+            i += 1;
+        }
+        if start == i {
+            i += 1;
+            continue;
+        }
         let name = tag[start..i].to_ascii_lowercase();
-        while i < end && tag.as_bytes()[i].is_ascii_whitespace() { i += 1; }
+        while i < end && tag.as_bytes()[i].is_ascii_whitespace() {
+            i += 1;
+        }
         if i >= end || tag.as_bytes()[i] != b'=' {
             // Boolean attributes (e.g. `hidden`) have no value.
             continue;
         }
         i += 1;
-        while i < end && tag.as_bytes()[i].is_ascii_whitespace() { i += 1; }
-        if i >= end { break; }
+        while i < end && tag.as_bytes()[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= end {
+            break;
+        }
         let value = if tag.as_bytes()[i] == b'\'' || tag.as_bytes()[i] == b'"' {
-            let q = tag.as_bytes()[i]; i += 1; let value_start = i;
-            while i < end && tag.as_bytes()[i] != q { i += 1; }
+            let q = tag.as_bytes()[i];
+            i += 1;
+            let value_start = i;
+            while i < end && tag.as_bytes()[i] != q {
+                i += 1;
+            }
             let value = tag[value_start..i].to_string();
-            if i < end { i += 1; }
+            if i < end {
+                i += 1;
+            }
             value
         } else {
             let value_start = i;
-            while i < end && !tag.as_bytes()[i].is_ascii_whitespace() { i += 1; }
+            while i < end && !tag.as_bytes()[i].is_ascii_whitespace() {
+                i += 1;
+            }
             tag[value_start..i].to_string()
         };
         attrs.entry(name).or_insert(value);
@@ -860,16 +952,22 @@ fn html_attributes(tag: &str) -> std::collections::HashMap<String, String> {
 
 fn parse_html_table(source: &str) -> Option<Block> {
     let rows = html_elements_named(source, "tr");
-    if rows.is_empty() { return None; }
+    if rows.is_empty() {
+        return None;
+    }
     let mut all_rows: Vec<Vec<Vec<Inline>>> = Vec::new();
     for (row_inner, _) in rows {
         let cells = html_table_cells(row_inner)
             .into_iter()
             .map(|(cell_inner, _)| parse_html_inline(cell_inner.trim()))
             .collect::<Vec<_>>();
-        if !cells.is_empty() { all_rows.push(cells); }
+        if !cells.is_empty() {
+            all_rows.push(cells);
+        }
     }
-    if all_rows.is_empty() { return None; }
+    if all_rows.is_empty() {
+        return None;
+    }
     let header = all_rows.remove(0);
     // The first row becomes the semantic header. HTML tables using <td>
     // for their first row remain readable as well as conventional <th> rows.
@@ -886,7 +984,9 @@ fn html_table_cells(source: &str) -> Vec<(&str, &'static str)> {
     let mut result = Vec::new();
     let mut cursor = 0usize;
     while cursor < source.len() {
-        let Some(offset) = source[cursor..].find('<') else { break };
+        let Some(offset) = source[cursor..].find('<') else {
+            break;
+        };
         let open = cursor + offset;
         let Some((name, closing, open_end, self_closing)) = html_tag_token(source, open) else {
             cursor = open + 1;
@@ -967,7 +1067,9 @@ fn decode_html_entities_inlines(inlines: &mut [Inline]) {
                     *value = html_unescape(value);
                 }
             }
-            Inline::Image { alt, src, title, .. } => {
+            Inline::Image {
+                alt, src, title, ..
+            } => {
                 *alt = html_unescape(alt);
                 *src = html_unescape(src);
                 if let Some(value) = title {
@@ -1003,20 +1105,41 @@ fn html_unescape(source: &str) -> String {
             continue;
         }
         let entity = &source[amp + 1..semi];
-        let decoded = if let Some(number) = entity.strip_prefix("#x").or_else(|| entity.strip_prefix("#X")) {
-            u32::from_str_radix(number, 16).ok().and_then(char::from_u32)
+        let decoded = if let Some(number) = entity
+            .strip_prefix("#x")
+            .or_else(|| entity.strip_prefix("#X"))
+        {
+            u32::from_str_radix(number, 16)
+                .ok()
+                .and_then(char::from_u32)
         } else if let Some(number) = entity.strip_prefix('#') {
             number.parse::<u32>().ok().and_then(char::from_u32)
         } else {
             match entity {
-                "amp" => Some('&'), "lt" => Some('<'), "gt" => Some('>'),
-                "quot" => Some('\"'), "apos" => Some('\''), "nbsp" => Some('\u{00a0}'),
-                "copy" => Some('©'), "reg" => Some('®'), "trade" => Some('™'),
-                "mdash" => Some('—'), "ndash" => Some('–'), "hellip" => Some('…'),
-                "lsquo" => Some('‘'), "rsquo" => Some('’'), "ldquo" => Some('“'),
-                "rdquo" => Some('”'), "bull" => Some('•'), "middot" => Some('·'),
-                "times" => Some('×'), "divide" => Some('÷'), "euro" => Some('€'),
-                "pound" => Some('£'), "yen" => Some('¥'), "cent" => Some('¢'),
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('\"'),
+                "apos" => Some('\''),
+                "nbsp" => Some('\u{00a0}'),
+                "copy" => Some('©'),
+                "reg" => Some('®'),
+                "trade" => Some('™'),
+                "mdash" => Some('—'),
+                "ndash" => Some('–'),
+                "hellip" => Some('…'),
+                "lsquo" => Some('‘'),
+                "rsquo" => Some('’'),
+                "ldquo" => Some('“'),
+                "rdquo" => Some('”'),
+                "bull" => Some('•'),
+                "middot" => Some('·'),
+                "times" => Some('×'),
+                "divide" => Some('÷'),
+                "euro" => Some('€'),
+                "pound" => Some('£'),
+                "yen" => Some('¥'),
+                "cent" => Some('¢'),
                 _ => None,
             }
         };
@@ -1165,7 +1288,12 @@ mod tests {
     #[test]
     fn pipe_table_without_outer_pipes_is_supported_too() {
         let blocks = parse_blocks("Name | Value\n:--- | ---:\nAda | 42");
-        let Block::Table { header, rows, alignment } = &blocks[0] else {
+        let Block::Table {
+            header,
+            rows,
+            alignment,
+        } = &blocks[0]
+        else {
             panic!("expected table");
         };
         assert_eq!(header.len(), 2);
@@ -1193,7 +1321,9 @@ mod tests {
 
     #[test]
     fn html_table_preserves_mixed_header_and_data_cell_order() {
-        let blocks = parse_blocks("<table><tr><th>A</th><td>B</td></tr><tr><td>1</td><td>2</td></tr></table>");
+        let blocks = parse_blocks(
+            "<table><tr><th>A</th><td>B</td></tr><tr><td>1</td><td>2</td></tr></table>",
+        );
         let Block::Table { header, rows, .. } = &blocks[0] else {
             panic!("expected HTML table");
         };
@@ -1216,9 +1346,16 @@ mod tests {
     #[test]
     fn html_blocks_render_common_semantic_elements() {
         let blocks = parse_blocks("<main>\n<h2>Heading</h2>\n<p>Text with <strong>bold</strong>.</p>\n<ul><li>First</li><li>Second</li></ul>\n</main>");
-        assert!(matches!(blocks.first(), Some(Block::Heading { level: 2, .. })));
-        assert!(blocks.iter().any(|block| matches!(block, Block::Paragraph(_))));
-        assert!(blocks.iter().any(|block| matches!(block, Block::List { .. })));
+        assert!(matches!(
+            blocks.first(),
+            Some(Block::Heading { level: 2, .. })
+        ));
+        assert!(blocks
+            .iter()
+            .any(|block| matches!(block, Block::Paragraph(_))));
+        assert!(blocks
+            .iter()
+            .any(|block| matches!(block, Block::List { .. })));
     }
 
     #[test]
