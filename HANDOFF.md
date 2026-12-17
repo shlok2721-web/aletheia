@@ -14,6 +14,37 @@ whatever errors come up.** That is expected, not a sign anything is
 fundamentally wrong. See "Most likely first compile errors" below for a
 prioritized list of exactly where to look.
 
+## Latest pass: stack-overflow fix + feature completion (NOT compiled)
+
+**The crash.** `aletheia-markdown/src/block.rs::parse_list` computed an
+item's content with `strip_indent(line, marker.width)`, but `strip_indent`
+only removes *whitespace* — it can never remove the `-` / `1.` marker. So
+the item text was still `- foo`, the item was parsed as a list again, and
+that recursed forever (`thread 'main' has overflowed its stack`). Any
+bullet / numbered / task list rendered in preview, or typed and previewed,
+triggered it. Fixed by slicing past the marker by byte width
+(`line.get(marker.width..)`); regression tests added at the bottom of
+`block.rs`. SQLite was not involved (storage code and schema reviewed; no
+problems found). Defensive depth caps were also added to the sidebar tree
+and note-list notebook flattening so a corrupt (cyclic) database can never
+cause a stack overflow there either.
+
+**Features added** (all in `aletheia-ui` + `AppState`):
+search (Ctrl+F, FTS5, titles+bodies), delete note (list menu + details
+popover, with confirm), pin / favourite (header icons + list menu), move
+note between notebooks (list menu), working tags (chips + popover in the
+editor, TAGS section in the sidebar with filter and delete), clickable
+links in preview, Enter-continues-lists, Ctrl+B/I/U/K, smart-toggle toolbar
+with active-state highlighting, Indent/Outdent, sort modes, note previews,
+empty states, welcome note on first launch (`PRAGMA user_version`),
+Ctrl+E (read/edit), F11, and re-launch now presents the existing window.
+Dead toolbar/header buttons were removed rather than left inert.
+
+**Still open:** drag-and-drop reordering, images in preview (placeholder
+text), real table grid, notebook-level "new note here" shortcut, light
+theme. Everything above is untested at runtime: first step is still
+`cargo build --workspace` and `cargo test --workspace`.
+
 ## Read order for getting oriented
 
 1. `README.md` — prerequisites and how to build/run.

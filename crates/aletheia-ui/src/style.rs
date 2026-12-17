@@ -125,14 +125,8 @@ pub fn enter_edit_ui_mode(window: &gtk::ApplicationWindow, cfg: &config::UiConfi
     }
 
     eprintln!("aletheia --editUI");
-    eprintln!(
-        "  styles : {}   (live-reloaded on save)",
-        css_path.display()
-    );
-    eprintln!(
-        "  layout : {}   (pane widths/zoom; written by the app)",
-        config::config_path().display()
-    );
+    eprintln!("  styles : {}   (live-reloaded on save)", css_path.display());
+    eprintln!("  layout : {}   (pane widths/zoom; written by the app)", config::config_path().display());
 
     window.add_css_class("al-edit-ui");
 
@@ -145,10 +139,9 @@ pub fn enter_edit_ui_mode(window: &gtk::ApplicationWindow, cfg: &config::UiConfi
         Err(e) => log::warn!("--editUI: cannot watch {}: {e}", css_path.display()),
     }
 
-    if let Err(e) = gio::AppInfo::launch_default_for_uri(&file.uri(), gio::AppLaunchContext::NONE) {
-        log::warn!(
-            "--editUI: could not open an editor for {}: {e}",
-            css_path.display()
-        );
+    if let Err(e) =
+        gio::AppInfo::launch_default_for_uri(&file.uri(), gio::AppLaunchContext::NONE)
+    {
+        log::warn!("--editUI: could not open an editor for {}: {e}", css_path.display());
     }
 }

@@ -33,11 +33,20 @@
 @define-color al_accent_soft    #4a2f22;
 @define-color al_selection_bg   #241a14;
 @define-color al_danger         #d0564a;
+@define-color al_chip           #1f1a16;
 
 window.al-window {
   background-color: @al_bg;
   color: @al_text;
   font-size: 10.5pt;
+}
+
+window.al-window button {
+  transition: background-color 120ms ease, color 120ms ease;
+}
+window.al-window label {
+  /* labels never grab the highlight colour of the system theme */
+  text-shadow: none;
 }
 
 /* ---------------------------------------------------------------------
@@ -89,6 +98,9 @@ window.al-window {
 .al-titlebar-icon-button:hover {
   background-color: @al_bg_raised;
 }
+.al-titlebar-icon-button.toggled {
+  background-color: @al_accent_soft;
+}
 
 .al-window-control-button {
   background: transparent;
@@ -131,7 +143,8 @@ window.al-window {
 
 .al-notebook-row {
   padding: 5px 10px;
-  border-radius: 6px;
+  margin: 1px 6px 1px 0;
+  border-radius: 7px;
   color: @al_text_muted;
 }
 .al-notebook-row:hover {
@@ -176,7 +189,8 @@ window.al-window {
 }
 
 .al-note-row {
-  padding: 10px 14px;
+  padding: 10px 14px 10px 11px;
+  border-left: 3px solid transparent;
   border-bottom: 1px solid @al_border_soft;
 }
 .al-note-row:hover {
@@ -184,6 +198,7 @@ window.al-window {
 }
 .al-note-row.selected {
   background-color: @al_selection_bg;
+  border-left-color: @al_accent;
 }
 
 .al-note-row-title {
@@ -356,4 +371,128 @@ window.al-dialog {
 .al-dialog-title {
   font-weight: 600;
   font-size: 11pt;
+}
+
+
+/* ---------------------------------------------------------------------
+ * Note list extras: subtitle, preview + meta lines, search, empty state.
+ * ------------------------------------------------------------------- */
+.al-note-list-sub {
+  color: @al_text_faint;
+  font-size: 8.5pt;
+}
+.al-note-row-preview {
+  color: @al_text_muted;
+  font-size: 9.5pt;
+}
+.al-note-row-meta {
+  color: @al_text_faint;
+  font-size: 8.5pt;
+}
+.al-note-search-row {
+  padding: 8px 12px 8px 12px;
+  border-bottom: 1px solid @al_border_soft;
+}
+searchentry.al-search-entry {
+  min-height: 0;
+}
+.al-empty-title {
+  font-size: 13pt;
+  font-weight: 600;
+  color: @al_text_muted;
+}
+.al-empty-hint {
+  color: @al_text_faint;
+  font-size: 9.5pt;
+  padding: 24px 16px;
+}
+
+/* ---------------------------------------------------------------------
+ * Editor extras: tag chips, source font, toolbar scroller, info popover.
+ * ------------------------------------------------------------------- */
+.al-tags-row {
+  margin-bottom: 6px;
+  min-height: 0;
+}
+button.al-tag-chip {
+  background-color: @al_chip;
+  color: @al_accent;
+  border: 1px solid @al_accent_soft;
+  border-radius: 999px;
+  padding: 1px 10px;
+  min-height: 0;
+  font-size: 9pt;
+}
+button.al-tag-chip:hover {
+  background-color: @al_accent_soft;
+}
+button.al-tag-add {
+  background: transparent;
+  color: @al_text_faint;
+  border-radius: 999px;
+  padding: 1px 8px;
+  min-height: 0;
+  font-size: 9pt;
+}
+button.al-tag-add:hover {
+  color: @al_accent;
+  background-color: @al_chip;
+}
+
+.al-editor-source {
+  font-family: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", monospace;
+  font-size: 10.5pt;
+}
+.al-editor-preview {
+  font-size: 11.5pt;
+}
+
+.al-editor-toolbar-scroller {
+  background-color: @al_bg_panel;
+  border-top: 1px solid @al_border;
+}
+.al-editor-toolbar-scroller .al-editor-toolbar {
+  border-top: none;
+}
+.al-editor-toolbar-scroller scrollbar.horizontal slider {
+  min-height: 3px;
+}
+
+.al-info-key {
+  color: @al_text_muted;
+}
+
+/* ---------------------------------------------------------------------
+ * Context menu extras.
+ * ------------------------------------------------------------------- */
+.al-context-heading {
+  color: @al_text_faint;
+  font-size: 8pt;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  padding: 6px 12px 2px 12px;
+}
+.al-context-separator {
+  background-color: @al_border;
+  min-height: 1px;
+  margin: 4px 6px;
+}
+button.al-context-item.danger {
+  color: @al_danger;
+}
+button.al-context-item.danger:hover {
+  background-color: alpha(@al_danger, 0.15);
+  color: @al_danger;
+}
+button.al-context-item:disabled {
+  color: @al_text_faint;
+}
+popover.al-context-menu entry {
+  min-height: 0;
+}
+
+/* Dialog buttons. */
+window.al-dialog button {
+  border-radius: 7px;
+  padding: 5px 14px;
 }

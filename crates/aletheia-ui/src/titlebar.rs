@@ -25,6 +25,12 @@ pub struct Titlebar {
     pub toggle_sidebar_button: IconButton,
     /// Document icon: show/hide the notes list (Ctrl+2).
     pub toggle_notelist_button: IconButton,
+    /// Magnifier: opens the note search (Ctrl+F).
+    pub search_button: IconButton,
+    /// Eye: flips between reading and editing the open note (Ctrl+E).
+    pub mode_button: IconButton,
+    /// Toggles fullscreen (F11).
+    pub fullscreen_button: IconButton,
 }
 
 impl Titlebar {
@@ -68,20 +74,23 @@ impl Titlebar {
         toggle_notelist_button.set_tooltip("Show/hide notes list (Ctrl+2)");
         icon_row.append(&toggle_notelist_button.widget);
 
-        for icon in [
-            IconName::Fullscreen,
-            IconName::Eye,
-            IconName::Calendar,
-            IconName::Sync,
-        ] {
-            let btn = IconButton::with_size(icon, 15);
-            btn.set_css_classes(&["al-titlebar-icon-button"]);
-            icon_row.append(&btn.widget);
-        }
+        let search_button = IconButton::with_size(IconName::Search, 15);
+        search_button.set_css_classes(&["al-titlebar-icon-button"]);
+        search_button.set_tooltip("Search notes (Ctrl+F)");
+        icon_row.append(&search_button.widget);
+        let mode_button = IconButton::with_size(IconName::Eye, 15);
+        mode_button.set_css_classes(&["al-titlebar-icon-button"]);
+        mode_button.set_tooltip("Read / edit (Ctrl+E)");
+        icon_row.append(&mode_button.widget);
+        let fullscreen_button = IconButton::with_size(IconName::Fullscreen, 15);
+        fullscreen_button.set_css_classes(&["al-titlebar-icon-button"]);
+        fullscreen_button.set_tooltip("Fullscreen (F11)");
+        icon_row.append(&fullscreen_button.widget);
         widget.append(&icon_row);
 
         let new_note_button = gtk::Button::builder()
             .label("+ New Note")
+            .tooltip_text("New note (Ctrl+N)")
             .css_classes(["al-new-note-button"])
             .build();
         widget.append(&new_note_button);
@@ -107,6 +116,9 @@ impl Titlebar {
             new_note_button,
             toggle_sidebar_button,
             toggle_notelist_button,
+            search_button,
+            mode_button,
+            fullscreen_button,
         };
         this.wire_window_controls(&minimize, &maximize, &close);
         this

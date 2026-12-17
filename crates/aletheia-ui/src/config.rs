@@ -147,17 +147,14 @@ impl UiConfig {
         }
         let path = config_path();
         let tmp = path.with_extension("conf.tmp");
-        let result =
-            std::fs::write(&tmp, self.serialize()).and_then(|_| std::fs::rename(&tmp, &path));
+        let result = std::fs::write(&tmp, self.serialize()).and_then(|_| std::fs::rename(&tmp, &path));
         if let Err(e) = result {
             log::warn!("cannot save UI config to {}: {e}", path.display());
         }
     }
 
     pub fn clamp(&mut self) {
-        self.sidebar_width = self
-            .sidebar_width
-            .clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);
+        self.sidebar_width = self.sidebar_width.clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);
         self.notelist_width = self
             .notelist_width
             .clamp(MIN_NOTELIST_WIDTH, MAX_NOTELIST_WIDTH);
@@ -199,8 +196,7 @@ mod tests {
 
     #[test]
     fn garbage_is_ignored_and_values_clamped() {
-        let cfg =
-            UiConfig::parse("sidebar_width=99999\nnotelist_width=abc\nfont_scale=0\nnope\n#x=1");
+        let cfg = UiConfig::parse("sidebar_width=99999\nnotelist_width=abc\nfont_scale=0\nnope\n#x=1");
         assert_eq!(cfg.sidebar_width, MAX_SIDEBAR_WIDTH);
         assert_eq!(cfg.notelist_width, UiConfig::default().notelist_width);
         assert_eq!(cfg.font_scale, MIN_FONT_SCALE);

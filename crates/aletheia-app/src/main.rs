@@ -72,6 +72,12 @@ fn main() -> glib::ExitCode {
     });
 
     app.connect_activate(move |app| {
+        // A second launch (GApplication hands it to the running instance)
+        // just brings the existing window forward.
+        if let Some(existing) = app.active_window() {
+            existing.present();
+            return;
+        }
         let state = match open_workspace() {
             Ok(state) => state,
             Err(e) => {

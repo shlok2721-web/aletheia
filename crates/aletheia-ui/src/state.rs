@@ -25,7 +25,7 @@
 //! long-lived borrow across an `await` point or a nested callback.
 
 use crate::config::UiConfig;
-use aletheia_core::{NoteId, NotebookId, Workspace};
+use aletheia_core::{Note, NoteId, NotebookId, Tag, TagId, Workspace};
 use aletheia_storage::Store;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -47,6 +47,8 @@ pub struct AppState {
     /// entry in the reference screenshot) is active.
     pub selected_notebook: RefCell<Option<NotebookId>>,
     pub selected_note: RefCell<Option<NoteId>>,
+    /// Active tag filter (sidebar "TAGS" section). `None` = no filter.
+    pub selected_tag: RefCell<Option<TagId>>,
     pub view_mode: RefCell<ViewMode>,
     /// Persisted layout/zoom settings (see [`crate::config`]).
     pub ui: RefCell<UiConfig>,
@@ -55,12 +57,14 @@ pub struct AppState {
 pub type SharedState = Rc<AppState>;
 
 impl AppState {
-    pub fn new(store: Store, workspace: Workspace) -> SharedState {
+    pub fn new(store: Store, mut workspace: Workspace) -> SharedState {
+        seed_first_run(&store, &mut workspace);
         Rc::new(Self {
             store: Rc::new(store),
             workspace: RefCell::new(workspace),
             selected_notebook: RefCell::new(None),
             selected_note: RefCell::new(None),
+            selected_tag: RefCell::new(None),
             // Opening an existing note starts in `Preview`; a freshly created
             // note switches to `Source` explicitly (see `EditorPane::load_note`).
             view_mode: RefCell::new(ViewMode::Preview),
@@ -92,4 +96,172 @@ impl AppState {
             log::error!("failed to save note {note_id}: {e}");
         }
     }
+
+    /// Persist one note exactly as it is in the workspace (no timestamp
+    /// bump). Errors are logged, never fatal.
+    pub fn persist_note(&self, id: NoteId) {
+        let note = self.workspace.borrow().note(id).ok().cloned();
+        if let Some(note) = note {
+            if let Err(e) = self.store.save_note(&note) {
+                log::error!("failed to save note {id}: {e}");
+            }
+        }
+    }
+
+    /// Delete a note from memory, the database and the search index.
+    pub fn delete_note(&self, id: NoteId) {
+        self.workspace.borrow_mut().remove_note(id);
+        if let Err(e) = self.store.delete_note(id) {
+            log::error!("failed to delete note {id}: {e}");
+        }
+        if *self.selected_note.borrow() == Some(id) {
+            *self.selected_note.borrow_mut() = None;
+        }
+    }
+
+    /// Flip the pinned flag; returns the new value.
+    pub fn toggle_pinned(&self, id: NoteId) -> Option<bool> {
+        let value = {
+            let mut ws = self.workspace.borrow_mut();
+            let note = ws.note_mut(id).ok()?;
+            note.pinned = !note.pinned;
+            note.pinned
+        };
+        self.persist_note(id);
+        Some(value)
+    }
+
+    /// Flip the favourite flag; returns the new value.
+    pub fn toggle_favorite(&self, id: NoteId) -> Option<bool> {
+        let value = {
+            let mut ws = self.workspace.borrow_mut();
+            let note = ws.note_mut(id).ok()?;
+            note.favorite = !note.favorite;
+            note.favorite
+        };
+        self.persist_note(id);
+        Some(value)
+    }
+
+    /// Move a note into `notebook` (`None` = unfiled).
+    pub fn move_note(&self, id: NoteId, notebook: Option<NotebookId>) {
+        {
+            let mut ws = self.workspace.borrow_mut();
+            if let Ok(note) = ws.note_mut(id) {
+                note.notebook_id = notebook;
+                note.touch();
+            }
+        }
+        self.persist_note(id);
+    }
+
+    /// Attach a tag (found case-insensitively by name, or created) to a
+    /// note. Returns the tag's id, or `None` for an empty name.
+    pub fn add_tag_to_note(&self, note_id: NoteId, raw_name: &str) -> Option<TagId> {
+        let name = raw_name.trim().trim_start_matches('#').trim();
+        if name.is_empty() {
+            return None;
+        }
+        let existing = self.workspace.borrow().tag_by_name(name).cloned();
+        let tag = match existing {
+            Some(t) => t,
+            None => {
+                let t = Tag::new(name);
+                if let Err(e) = self.store.save_tag(&t) {
+                    log::error!("failed to save tag {name:?}: {e}");
+                    return None;
+                }
+                self.workspace.borrow_mut().insert_tag(t.clone());
+                t
+            }
+        };
+        if let Ok(note) = self.workspace.borrow_mut().note_mut(note_id) {
+            note.add_tag(tag.id);
+        }
+        self.persist_note(note_id);
+        Some(tag.id)
+    }
+
+    pub fn remove_tag_from_note(&self, note_id: NoteId, tag: TagId) {
+        if let Ok(note) = self.workspace.borrow_mut().note_mut(note_id) {
+            note.remove_tag(tag);
+        }
+        self.persist_note(note_id);
+    }
+
+    /// Delete a tag everywhere (notes keep existing, just lose the label).
+    pub fn delete_tag(&self, tag: TagId) {
+        let affected: Vec<NoteId> = self
+            .workspace
+            .borrow()
+            .notes_with_tag(tag)
+            .map(|n| n.id)
+            .collect();
+        self.workspace.borrow_mut().remove_tag(tag);
+        if let Err(e) = self.store.delete_tag(tag) {
+            log::error!("failed to delete tag {tag}: {e}");
+        }
+        for id in affected {
+            self.persist_note(id);
+        }
+        if *self.selected_tag.borrow() == Some(tag) {
+            *self.selected_tag.borrow_mut() = None;
+        }
+    }
+}
+
+const WELCOME_BODY: &str = "\
+# Welcome to Aletheia
+
+A calm place for your notes. Everything is stored locally in one SQLite file.
+
+## Quick tour
+
+- **New note** — `Ctrl+N`, or the orange button up top
+- **Search** — `Ctrl+F` searches titles and bodies as you type
+- **Edit / view** — `Ctrl+E` flips between Markdown source and the rendered view
+- Right-click a notebook, a note or a tag for more actions
+- Pin and star notes with the icons above the title
+
+## Writing
+
+Use **bold**, *italic*, ~~strikethrough~~, ==highlights== and `inline code`.
+Press `Enter` inside a list and the next bullet appears by itself.
+
+1. Numbered lists work
+2. So do nested ones
+   - like this
+   - and this
+
+- [ ] Task lists
+- [x] Check things off
+
+> Quotes look like this.
+
+[Visit the Markdown guide](https://commonmark.org/help/)
+";
+
+/// On the very first launch (empty database, `PRAGMA user_version` still 0)
+/// create a Welcome note. `user_version` is then bumped so deleting every
+/// note later never brings the welcome note back.
+fn seed_first_run(store: &Store, workspace: &mut Workspace) {
+    let version: i64 = store
+        .with_raw_connection(|c| {
+            Ok(c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?)
+        })
+        .unwrap_or(1);
+    if version != 0 {
+        return;
+    }
+    if workspace.all_notes().next().is_none() && workspace.all_notebooks().next().is_none() {
+        let mut note = Note::new("Welcome to Aletheia", None);
+        note.set_body(WELCOME_BODY);
+        note.pinned = true;
+        if let Err(e) = store.save_note(&note) {
+            log::error!("failed to create welcome note: {e}");
+        } else {
+            workspace.insert_note(note);
+        }
+    }
+    let _ = store.with_raw_connection(|c| Ok(c.pragma_update(None, "user_version", 1)?));
 }

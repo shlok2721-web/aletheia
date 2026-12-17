@@ -1,17 +1,27 @@
-//! [`EditorPane`] — the right-hand column: breadcrumb + title, the
+//! [`EditorPane`] — the right-hand column: breadcrumb, tags and title, the
 //! View-Mode-toggleable body (raw Markdown source while editing, rendered
 //! preview via `aletheia-render-gtk` otherwise), and the bottom formatting
-//! toolbar. This is the most intricate panel; see inline comments for the
-//! autosave and formatting-insertion strategy.
+//! toolbar.
+//!
+//! Highlights:
+//! * debounced autosave (see [`AUTOSAVE_DEBOUNCE_MS`]);
+//! * pin / favourite / tag / info controls above the title;
+//! * `Enter` inside a list continues it (`- `, `1. `, `- [ ] `); `Enter` on
+//!   an empty item ends the list;
+//! * `Ctrl+B / I / U / K` formatting shortcuts, toolbar buttons that toggle
+//!   (not just insert) and light up for the formatting at the caret;
+//! * links in the rendered view are clickable.
 
+mod format;
 mod toolbar;
 pub use toolbar::{Action, Toolbar};
 
 use crate::state::{SharedState, ViewMode};
-use crate::widgets::IconButton;
-use aletheia_core::NoteId;
+use crate::widgets::{danger_menu_item, menu_heading, menu_item, IconButton};
+use aletheia_core::{NoteId, TagId};
 use aletheia_icons::IconName;
 use aletheia_render_gtk::{MarkdownBuffer, Theme};
+use format::{heading_level, inside_delimited, parse_list_prefix};
 use gtk::prelude::*;
 use gtk::{
     Align, Box as GtkBox, Entry, Label, Orientation, ScrolledWindow, Stack, TextBuffer, TextView,
@@ -20,35 +30,62 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// How long to wait after the last keystroke before persisting to
-/// `aletheia-storage` and re-indexing for search. Long enough to not
-/// thrash SQLite on every character, short enough that a crash loses at
-/// most a fraction of a second of typing.
+/// `aletheia-storage` and re-indexing for search.
 const AUTOSAVE_DEBOUNCE_MS: u32 = 400;
 
 struct Inner {
+    state: SharedState,
     widget: GtkBox,
     breadcrumb: Label,
     title_entry: Entry,
     view_mode_pill: gtk::Button,
     view_mode_label: Label,
+    pin_btn: IconButton,
+    star_btn: IconButton,
+    tag_btn: IconButton,
+    info_btn: IconButton,
+    tags_row: GtkBox,
+    tag_popover: gtk::Popover,
+    info_popover: gtk::Popover,
     stack: Stack,
+    source_view: TextView,
     source_buffer: TextBuffer,
+    preview_view: TextView,
     preview: MarkdownBuffer,
     toolbar: Toolbar,
+    toolbar_scroller: ScrolledWindow,
     current_note: RefCell<Option<NoteId>>,
     autosave_source: RefCell<Option<glib::SourceId>>,
     /// Guards against the programmatic `source_buffer.set_text(...)` done
     /// by `load_note` re-triggering the "changed" handler (which would
-    /// otherwise immediately schedule an autosave of a note onto itself,
-    /// and more importantly would stomp `updated_at` just from switching
-    /// notes).
+    /// otherwise schedule an autosave of a note onto itself and stomp
+    /// `updated_at` just from switching notes).
     suppress_change_handler: Cell<bool>,
     on_saved: RefCell<Option<Box<dyn Fn()>>>,
+    on_changed: RefCell<Option<Box<dyn Fn()>>>,
+    on_delete: RefCell<Option<Box<dyn Fn(NoteId)>>>,
+    on_search: RefCell<Option<Box<dyn Fn()>>>,
 }
 
 #[derive(Clone)]
 pub struct EditorPane {
     inner: Rc<Inner>,
+}
+
+fn header_icon(icon: IconName) -> IconButton {
+    let btn = IconButton::with_size(icon, 15);
+    btn.set_css_classes(&["al-titlebar-icon-button"]);
+    btn
+}
+
+fn popover_for(parent: &gtk::Button) -> gtk::Popover {
+    let popover = gtk::Popover::new();
+    popover.set_has_arrow(false);
+    popover.add_css_class("al-context-menu");
+    popover.set_parent(parent);
+    let p = popover.clone();
+    parent.connect_destroy(move |_| p.unparent());
+    popover
 }
 
 impl EditorPane {
@@ -57,41 +94,44 @@ impl EditorPane {
         widget.add_css_class("al-editor-pane");
         widget.set_hexpand(true);
 
-        // --- header: breadcrumb, title, view-mode + icon row ------------
+        // --- header: breadcrumb, view-mode + icon row ---------------------
         let header = GtkBox::new(Orientation::Vertical, 4);
         header.set_margin_top(14);
         header.set_margin_start(20);
         header.set_margin_end(20);
 
-        let top_row = GtkBox::new(Orientation::Horizontal, 6);
+        let top_row = GtkBox::new(Orientation::Horizontal, 4);
         let breadcrumb = Label::builder()
             .label("")
             .halign(Align::Start)
             .hexpand(true)
             .css_classes(["al-editor-breadcrumb"])
             .build();
+        breadcrumb.set_ellipsize(pango::EllipsizeMode::End);
         top_row.append(&breadcrumb);
 
-        let view_mode_label = Label::new(Some("View Mode"));
+        let view_mode_label = Label::new(Some("Edit"));
         let view_mode_pill = gtk::Button::builder()
             .css_classes(["al-view-mode-pill"])
             .child(&view_mode_label)
+            .tooltip_text("Switch between editing and reading (Ctrl+E)")
             .build();
         top_row.append(&view_mode_pill);
 
-        for icon in [
-            IconName::Search,
-            IconName::Tag,
-            IconName::Pin,
-            IconName::Star,
-            IconName::History,
-            IconName::Info,
-            IconName::Command,
-            IconName::Fullscreen,
-        ] {
-            let btn = IconButton::with_size(icon, 15);
-            btn.set_css_classes(&["al-titlebar-icon-button"]);
-            top_row.append(&btn.widget);
+        let search_btn = header_icon(IconName::Search);
+        search_btn.set_tooltip("Search notes (Ctrl+F)");
+        let tag_btn = header_icon(IconName::Tag);
+        tag_btn.set_tooltip("Add a tag");
+        let pin_btn = header_icon(IconName::Pin);
+        pin_btn.set_tooltip("Pin to top");
+        let star_btn = header_icon(IconName::Star);
+        star_btn.set_tooltip("Add to favorites");
+        let info_btn = header_icon(IconName::Info);
+        info_btn.set_tooltip("Note details");
+        let full_btn = header_icon(IconName::Fullscreen);
+        full_btn.set_tooltip("Toggle fullscreen (F11)");
+        for b in [&search_btn, &tag_btn, &pin_btn, &star_btn, &info_btn, &full_btn] {
+            top_row.append(&b.widget);
         }
         header.append(&top_row);
 
@@ -101,23 +141,29 @@ impl EditorPane {
             .has_frame(false)
             .build();
         header.append(&title_entry);
+
+        // Tag chips (rebuilt whenever the note or its tags change).
+        let tags_row = GtkBox::new(Orientation::Horizontal, 6);
+        tags_row.add_css_class("al-tags-row");
+        header.append(&tags_row);
         widget.append(&header);
 
         let sep = gtk::Separator::new(Orientation::Horizontal);
         sep.add_css_class("al-toolbar-separator");
         widget.append(&sep);
 
-        // --- body: stack of [source editor] / [rendered preview] -------
+        // --- body: stack of [source] / [preview] / [empty state] ----------
         let source_buffer = TextBuffer::new(None);
         source_buffer.set_enable_undo(true);
         let source_view = TextView::builder()
             .buffer(&source_buffer)
             .wrap_mode(gtk::WrapMode::WordChar)
             .top_margin(16)
-            .bottom_margin(16)
+            .bottom_margin(24)
             .left_margin(20)
             .right_margin(20)
-            .css_classes(["al-editor-textview"])
+            .pixels_below_lines(2)
+            .css_classes(["al-editor-textview", "al-editor-source"])
             .build();
         let source_scroller = ScrolledWindow::builder()
             .vexpand(true)
@@ -131,48 +177,93 @@ impl EditorPane {
             .cursor_visible(false)
             .wrap_mode(gtk::WrapMode::WordChar)
             .top_margin(16)
-            .bottom_margin(16)
+            .bottom_margin(24)
             .left_margin(20)
             .right_margin(20)
-            .css_classes(["al-editor-textview"])
+            .pixels_below_lines(4)
+            .css_classes(["al-editor-textview", "al-editor-preview"])
             .build();
         let preview_scroller = ScrolledWindow::builder()
             .vexpand(true)
             .child(&preview_view)
             .build();
 
+        let empty = GtkBox::new(Orientation::Vertical, 6);
+        empty.set_valign(Align::Center);
+        empty.set_halign(Align::Center);
+        empty.append(
+            &Label::builder()
+                .label("No note open")
+                .css_classes(["al-empty-title"])
+                .build(),
+        );
+        empty.append(
+            &Label::builder()
+                .label("Pick a note from the list, or press Ctrl+N to write a new one.")
+                .css_classes(["al-empty-hint"])
+                .build(),
+        );
+
         let stack = Stack::new();
         stack.add_named(&source_scroller, Some("source"));
         stack.add_named(&preview_scroller, Some("preview"));
+        stack.add_named(&empty, Some("empty"));
         stack.set_visible_child_name("source");
         widget.append(&stack);
 
-        // --- bottom toolbar -----------------------------------------------
+        // --- bottom toolbar (scrolls sideways on narrow windows) -------------
         let toolbar = Toolbar::new();
-        widget.append(&toolbar.widget);
+        let toolbar_scroller = ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Automatic)
+            .vscrollbar_policy(gtk::PolicyType::Never)
+            .child(&toolbar.widget)
+            .build();
+        toolbar_scroller.add_css_class("al-editor-toolbar-scroller");
+        widget.append(&toolbar_scroller);
+
+        let tag_popover = popover_for(&tag_btn.widget);
+        let info_popover = popover_for(&info_btn.widget);
 
         let this = Self {
             inner: Rc::new(Inner {
+                state: state.clone(),
                 widget,
                 breadcrumb,
                 title_entry,
                 view_mode_pill: view_mode_pill.clone(),
                 view_mode_label,
+                pin_btn: pin_btn.clone(),
+                star_btn: star_btn.clone(),
+                tag_btn: tag_btn.clone(),
+                info_btn: info_btn.clone(),
+                tags_row,
+                tag_popover,
+                info_popover,
                 stack,
+                source_view,
                 source_buffer,
+                preview_view,
                 preview,
                 toolbar,
+                toolbar_scroller,
                 current_note: RefCell::new(None),
                 autosave_source: RefCell::new(None),
                 suppress_change_handler: Cell::new(false),
                 on_saved: RefCell::new(None),
+                on_changed: RefCell::new(None),
+                on_delete: RefCell::new(None),
+                on_search: RefCell::new(None),
             }),
         };
 
-        this.wire_view_mode_toggle(state, &view_mode_pill);
+        this.wire_view_mode_toggle(&view_mode_pill);
         this.wire_autosave(state);
         this.wire_title_entry(state);
-        this.wire_toolbar(state);
+        this.wire_toolbar();
+        this.wire_keys();
+        this.wire_preview_links();
+        this.wire_toolbar_state();
+        this.wire_header_buttons(&search_btn, &tag_btn, &pin_btn, &star_btn, &info_btn, &full_btn);
 
         // Make the stack / pill / toolbar agree with the initial mode.
         let initial_mode = *state.view_mode.borrow();
@@ -185,11 +276,42 @@ impl EditorPane {
         &self.inner.widget
     }
 
-    /// Called by `AppWindow` so the editor can ask the note list to
-    /// refresh its row (title/time) after an autosave completes.
+    // --- callbacks to the window ---------------------------------------
+
+    /// Fired after the title/body was persisted, so the note list can
+    /// refresh that row (title / time).
     pub fn connect_saved(&self, f: impl Fn() + 'static) {
         *self.inner.on_saved.borrow_mut() = Some(Box::new(f));
     }
+
+    /// Fired after pin / favourite / tags changed.
+    pub fn connect_changed(&self, f: impl Fn() + 'static) {
+        *self.inner.on_changed.borrow_mut() = Some(Box::new(f));
+    }
+
+    /// Fired when "Delete note…" is chosen in the details popover.
+    pub fn connect_delete_requested(&self, f: impl Fn(NoteId) + 'static) {
+        *self.inner.on_delete.borrow_mut() = Some(Box::new(f));
+    }
+
+    /// Fired when the header's magnifier is clicked.
+    pub fn connect_search_requested(&self, f: impl Fn() + 'static) {
+        *self.inner.on_search.borrow_mut() = Some(Box::new(f));
+    }
+
+    fn notify_saved(&self) {
+        if let Some(f) = self.inner.on_saved.borrow().as_ref() {
+            f();
+        }
+    }
+
+    fn notify_changed(&self) {
+        if let Some(f) = self.inner.on_changed.borrow().as_ref() {
+            f();
+        }
+    }
+
+    // --- loading notes -------------------------------------------------
 
     /// Open an **existing** note. Existing notes always open in view
     /// (rendered preview) mode; press the pill in the header to edit.
@@ -205,64 +327,400 @@ impl EditorPane {
         self.inner.title_entry.select_region(0, -1);
     }
 
+    /// Nothing is open (e.g. the open note was just deleted).
+    pub fn show_empty(&self, state: &SharedState) {
+        // Cancel — never flush — a pending autosave: the note is gone.
+        if let Some(src) = self.inner.autosave_source.borrow_mut().take() {
+            src.remove();
+        }
+        *self.inner.current_note.borrow_mut() = None;
+        *state.selected_note.borrow_mut() = None;
+        self.inner.suppress_change_handler.set(true);
+        self.inner.title_entry.set_text("");
+        self.inner.source_buffer.set_text("");
+        self.inner.suppress_change_handler.set(false);
+        self.inner.breadcrumb.set_label("");
+        self.inner.title_entry.set_sensitive(false);
+        self.inner.toolbar_scroller.set_sensitive(false);
+        self.inner.stack.set_visible_child_name("empty");
+        self.clear_tag_chips();
+        self.inner.pin_btn.set_toggled(false);
+        self.inner.star_btn.set_toggled(false);
+        self.inner.view_mode_label.set_label("Edit");
+    }
+
     fn load_note_in_mode(&self, note_id: NoteId, state: &SharedState, mode: ViewMode) {
         self.flush_pending_autosave(state);
 
-        *self.inner.current_note.borrow_mut() = Some(note_id);
-        *state.selected_note.borrow_mut() = Some(note_id);
+        {
+            let ws = state.workspace.borrow();
+            let Ok(note) = ws.note(note_id) else {
+                log::warn!("load_note: note {note_id} not found");
+                return;
+            };
 
-        let ws = state.workspace.borrow();
-        let Ok(note) = ws.note(note_id) else {
-            log::warn!("load_note: note {note_id} not found");
-            return;
-        };
+            *self.inner.current_note.borrow_mut() = Some(note_id);
+            *state.selected_note.borrow_mut() = Some(note_id);
 
-        self.inner.suppress_change_handler.set(true);
-        self.inner.title_entry.set_text(&note.title);
-        self.inner.source_buffer.set_text(&note.body);
-        self.inner.suppress_change_handler.set(false);
+            self.inner.suppress_change_handler.set(true);
+            self.inner.title_entry.set_text(&note.title);
+            // Loading a note must not be undoable (Ctrl+Z would otherwise
+            // wipe the freshly opened note), and the previous note's undo
+            // history must not leak into this one.
+            let buf = &self.inner.source_buffer;
+            buf.begin_irreversible_action();
+            buf.set_text(&note.body);
+            buf.end_irreversible_action();
+            buf.place_cursor(&buf.start_iter());
+            self.inner.suppress_change_handler.set(false);
 
-        let breadcrumb_text = match note.notebook_id {
-            Some(nb_id) => {
-                let mut chain: Vec<String> = ws
-                    .ancestors(nb_id)
-                    .iter()
-                    .rev()
-                    .map(|n| n.name.clone())
-                    .collect();
-                if let Ok(nb) = ws.notebook(nb_id) {
-                    chain.push(nb.name.clone());
+            let breadcrumb_text = match note.notebook_id {
+                Some(nb_id) => {
+                    let mut chain: Vec<String> = ws
+                        .ancestors(nb_id)
+                        .iter()
+                        .rev()
+                        .map(|n| n.name.clone())
+                        .collect();
+                    if let Ok(nb) = ws.notebook(nb_id) {
+                        chain.push(nb.name.clone());
+                    }
+                    chain.join("  /  ")
                 }
-                format!("{}  ·  + Tags", chain.join(" / "))
-            }
-            None => "All Notes  ·  + Tags".to_string(),
-        };
-        self.inner.breadcrumb.set_label(&breadcrumb_text);
+                None => "All Notes".to_string(),
+            };
+            self.inner.breadcrumb.set_label(&breadcrumb_text);
+        }
 
-        drop(ws);
+        self.inner.title_entry.set_sensitive(true);
+        self.inner.toolbar_scroller.set_sensitive(true);
         *state.view_mode.borrow_mut() = mode;
         self.apply_view_mode(mode, state);
+        self.refresh_header(state);
     }
 
-    fn wire_view_mode_toggle(&self, state: &SharedState, button: &gtk::Button) {
+    /// Re-read pin / favourite / tags / breadcrumb from the workspace
+    /// (after they were changed from outside the editor, e.g. the note
+    /// list's context menu).
+    pub fn refresh_header(&self, state: &SharedState) {
+        let Some(id) = *self.inner.current_note.borrow() else {
+            return;
+        };
+        let (pinned, favorite, tags, notebook) = {
+            let ws = state.workspace.borrow();
+            let Ok(n) = ws.note(id) else { return };
+            let tags: Vec<(TagId, String)> = n
+                .tags
+                .iter()
+                .filter_map(|t| ws.tag(*t).ok().map(|t| (t.id, t.name.clone())))
+                .collect();
+            let nb = match n.notebook_id {
+                Some(nb_id) => {
+                    let mut chain: Vec<String> = ws
+                        .ancestors(nb_id)
+                        .iter()
+                        .rev()
+                        .map(|x| x.name.clone())
+                        .collect();
+                    if let Ok(nb) = ws.notebook(nb_id) {
+                        chain.push(nb.name.clone());
+                    }
+                    chain.join("  /  ")
+                }
+                None => "All Notes".to_string(),
+            };
+            (n.pinned, n.favorite, tags, nb)
+        };
+        self.inner.breadcrumb.set_label(&notebook);
+        self.inner.pin_btn.set_toggled(pinned);
+        self.inner
+            .pin_btn
+            .set_tooltip(if pinned { "Unpin" } else { "Pin to top" });
+        self.inner.star_btn.set_toggled(favorite);
+        self.inner.star_btn.set_tooltip(if favorite {
+            "Remove from favorites"
+        } else {
+            "Add to favorites"
+        });
+        self.rebuild_tag_chips(id, &tags);
+    }
+
+    fn clear_tag_chips(&self) {
+        while let Some(child) = self.inner.tags_row.first_child() {
+            self.inner.tags_row.remove(&child);
+        }
+    }
+
+    fn rebuild_tag_chips(&self, note_id: NoteId, tags: &[(TagId, String)]) {
+        self.clear_tag_chips();
+        for (tag_id, name) in tags {
+            let tag_id = *tag_id;
+            let label = Label::new(Some(&format!("#{name}  ×")));
+            let chip = gtk::Button::builder()
+                .child(&label)
+                .css_classes(["flat", "al-tag-chip"])
+                .tooltip_text("Click to remove this tag")
+                .build();
+            let this = self.clone();
+            chip.connect_clicked(move |_| {
+                let this = this.clone();
+                // The chip is destroyed by the refresh, so defer it.
+                glib::idle_add_local_once(move || {
+                    this.inner.state.remove_tag_from_note(note_id, tag_id);
+                    this.refresh_header(&this.inner.state);
+                    this.notify_changed();
+                });
+            });
+            self.inner.tags_row.append(&chip);
+        }
+        let add = gtk::Button::builder()
+            .label("+ Tag")
+            .css_classes(["flat", "al-tag-add"])
+            .tooltip_text("Add a tag")
+            .build();
         let this = self.clone();
-        let state = state.clone();
-        button.connect_clicked(move |_| {
+        add.connect_clicked(move |_| this.open_tag_popover());
+        self.inner.tags_row.append(&add);
+    }
+
+    // --- header buttons ---------------------------------------------------
+
+    fn wire_header_buttons(
+        &self,
+        search: &IconButton,
+        tag: &IconButton,
+        pin: &IconButton,
+        star: &IconButton,
+        info: &IconButton,
+        full: &IconButton,
+    ) {
+        {
+            let this = self.clone();
+            search.connect_clicked(move |_| {
+                if let Some(f) = this.inner.on_search.borrow().as_ref() {
+                    f();
+                }
+            });
+        }
+        {
+            let this = self.clone();
+            tag.connect_clicked(move |_| this.open_tag_popover());
+        }
+        {
+            let this = self.clone();
+            pin.connect_clicked(move |_| {
+                if let Some(id) = *this.inner.current_note.borrow() {
+                    this.inner.state.toggle_pinned(id);
+                    this.refresh_header(&this.inner.state);
+                    this.notify_changed();
+                }
+            });
+        }
+        {
+            let this = self.clone();
+            star.connect_clicked(move |_| {
+                if let Some(id) = *this.inner.current_note.borrow() {
+                    this.inner.state.toggle_favorite(id);
+                    this.refresh_header(&this.inner.state);
+                    this.notify_changed();
+                }
+            });
+        }
+        {
+            let this = self.clone();
+            info.connect_clicked(move |_| this.open_info_popover());
+        }
+        {
+            let this = self.clone();
+            full.connect_clicked(move |_| {
+                if let Some(win) = this
+                    .inner
+                    .widget
+                    .root()
+                    .and_then(|r| r.downcast::<gtk::Window>().ok())
+                {
+                    if win.is_fullscreen() {
+                        win.unfullscreen();
+                    } else {
+                        win.fullscreen();
+                    }
+                }
+            });
+        }
+    }
+
+    /// Popover under the tag icon: a text field (Enter adds the tag) and
+    /// one-click suggestions from the tags that already exist.
+    fn open_tag_popover(&self) {
+        let Some(note_id) = *self.inner.current_note.borrow() else {
+            return;
+        };
+        let state = self.inner.state.clone();
+        let popover = self.inner.tag_popover.clone();
+
+        let content = GtkBox::new(Orientation::Vertical, 6);
+        content.set_margin_top(8);
+        content.set_margin_bottom(8);
+        content.set_margin_start(8);
+        content.set_margin_end(8);
+        content.set_size_request(220, -1);
+
+        let entry = Entry::builder()
+            .placeholder_text("New tag, then Enter")
+            .css_classes(["al-search-entry"])
+            .build();
+        content.append(&entry);
+
+        let suggestions: Vec<String> = {
+            let ws = state.workspace.borrow();
+            let have: Vec<TagId> = ws
+                .note(note_id)
+                .map(|n| n.tags.iter().copied().collect())
+                .unwrap_or_default();
+            let mut v: Vec<String> = ws
+                .all_tags()
+                .filter(|t| !have.contains(&t.id))
+                .map(|t| t.name.clone())
+                .collect();
+            v.sort_by_key(|n| n.to_lowercase());
+            v
+        };
+
+        let add_tag = {
+            let this = self.clone();
+            let popover = popover.clone();
+            move |name: &str| {
+                popover.popdown();
+                if this.inner.state.add_tag_to_note(note_id, name).is_some() {
+                    this.refresh_header(&this.inner.state);
+                    this.notify_changed();
+                }
+            }
+        };
+
+        if !suggestions.is_empty() {
+            content.append(&menu_heading("EXISTING TAGS"));
+            let list = GtkBox::new(Orientation::Vertical, 0);
+            for name in suggestions {
+                let item = menu_item(&format!("#{name}"));
+                let add_tag = add_tag.clone();
+                item.connect_clicked(move |_| add_tag(&name));
+                list.append(&item);
+            }
+            let scroller = ScrolledWindow::builder()
+                .hscrollbar_policy(gtk::PolicyType::Never)
+                .propagate_natural_height(true)
+                .max_content_height(160)
+                .child(&list)
+                .build();
+            content.append(&scroller);
+        }
+
+        {
+            let add_tag = add_tag.clone();
+            entry.connect_activate(move |e| add_tag(e.text().as_str()));
+        }
+
+        popover.set_child(Some(&content));
+        popover.popup();
+        entry.grab_focus();
+    }
+
+    /// Popover under the (i) icon: dates, size and the delete action.
+    fn open_info_popover(&self) {
+        let Some(note_id) = *self.inner.current_note.borrow() else {
+            return;
+        };
+        let state = self.inner.state.clone();
+        let popover = self.inner.info_popover.clone();
+
+        // Use what is on screen for the size so unsaved typing counts.
+        let buf = &self.inner.source_buffer;
+        let body = buf
+            .text(&buf.start_iter(), &buf.end_iter(), false)
+            .to_string();
+        let words = body.split_whitespace().count();
+        let chars = body.chars().count();
+        let (created, updated) = {
+            let ws = state.workspace.borrow();
+            match ws.note(note_id) {
+                Ok(n) => (
+                    n.created_at.with_timezone(&chrono::Local).format("%b %-d, %Y  %H:%M").to_string(),
+                    n.updated_at.with_timezone(&chrono::Local).format("%b %-d, %Y  %H:%M").to_string(),
+                ),
+                Err(_) => return,
+            }
+        };
+
+        let content = GtkBox::new(Orientation::Vertical, 2);
+        content.set_margin_top(8);
+        content.set_margin_bottom(8);
+        content.set_margin_start(10);
+        content.set_margin_end(10);
+        for (k, v) in [
+            ("Created", created),
+            ("Modified", updated),
+            ("Words", words.to_string()),
+            ("Characters", chars.to_string()),
+        ] {
+            let row = GtkBox::new(Orientation::Horizontal, 16);
+            row.append(
+                &Label::builder()
+                    .label(k)
+                    .halign(Align::Start)
+                    .hexpand(true)
+                    .css_classes(["al-info-key"])
+                    .build(),
+            );
+            row.append(&Label::builder().label(v).halign(Align::End).build());
+            content.append(&row);
+        }
+        let delete = danger_menu_item("Delete note…");
+        delete.set_margin_top(6);
+        {
+            let this = self.clone();
+            let popover = popover.clone();
+            delete.connect_clicked(move |_| {
+                popover.popdown();
+                if let Some(f) = this.inner.on_delete.borrow().as_ref() {
+                    f(note_id);
+                }
+            });
+        }
+        content.append(&delete);
+        popover.set_child(Some(&content));
+        popover.popup();
+    }
+
+    // --- view mode ---------------------------------------------------------
+
+    fn wire_view_mode_toggle(&self, button: &gtk::Button) {
+        let this = self.clone();
+        button.connect_clicked(move |_| this.toggle_mode());
+    }
+
+    /// Flip between editing and reading (pill / `Ctrl+E`).
+    pub fn toggle_mode(&self) {
+        if self.inner.current_note.borrow().is_none() {
+            return;
+        }
+        let state = self.inner.state.clone();
+        let new_mode = {
             let mut mode = state.view_mode.borrow_mut();
             *mode = match *mode {
                 ViewMode::Source => ViewMode::Preview,
                 ViewMode::Preview => ViewMode::Source,
             };
-            let new_mode = *mode;
-            drop(mode);
-            this.apply_view_mode(new_mode, &state);
-        });
+            *mode
+        };
+        self.apply_view_mode(new_mode, &state);
     }
 
     fn apply_view_mode(&self, mode: ViewMode, state: &SharedState) {
+        // The pill names the mode you would switch *to*.
         self.inner.view_mode_label.set_label(match mode {
-            ViewMode::Source => "View Mode",
-            ViewMode::Preview => "Edit Mode",
+            ViewMode::Source => "Read",
+            ViewMode::Preview => "Edit",
         });
         // Formatting buttons edit the Markdown source, which isn't visible
         // (or focused) while previewing.
@@ -270,8 +728,15 @@ impl EditorPane {
             .toolbar
             .widget
             .set_sensitive(mode == ViewMode::Source);
+        if self.inner.current_note.borrow().is_none() {
+            self.inner.stack.set_visible_child_name("empty");
+            return;
+        }
         match mode {
-            ViewMode::Source => self.inner.stack.set_visible_child_name("source"),
+            ViewMode::Source => {
+                self.inner.stack.set_visible_child_name("source");
+                self.inner.source_view.grab_focus();
+            }
             ViewMode::Preview => {
                 let text = self.inner.source_buffer.text(
                     &self.inner.source_buffer.start_iter(),
@@ -282,8 +747,10 @@ impl EditorPane {
                 self.inner.stack.set_visible_child_name("preview");
             }
         }
-        let _ = state; // reserved: future per-note view-mode memory
+        let _ = state;
     }
+
+    // --- title + autosave -------------------------------------------------
 
     fn wire_title_entry(&self, state: &SharedState) {
         let state = state.clone();
@@ -295,22 +762,31 @@ impl EditorPane {
             let Some(note_id) = *this.inner.current_note.borrow() else {
                 return;
             };
-            let mut ws = state.workspace.borrow_mut();
-            if let Ok(note) = ws.note_mut(note_id) {
-                note.rename(entry.text().to_string());
-                let updated = note.clone();
-                drop(ws);
-                let _ = state.store.save_note(&updated);
+            let updated = {
+                let mut ws = state.workspace.borrow_mut();
+                ws.note_mut(note_id).ok().map(|note| {
+                    note.rename(entry.text().to_string());
+                    note.clone()
+                })
+            };
+            if let Some(updated) = updated {
+                if let Err(e) = state.store.save_note(&updated) {
+                    log::error!("failed to save title: {e}");
+                }
                 this.notify_saved();
+            }
+        });
+        // Enter in the title jumps into the body.
+        let this = self.clone();
+        self.inner.title_entry.connect_activate(move |_| {
+            if *this.inner.state.view_mode.borrow() == ViewMode::Source {
+                this.inner.source_view.grab_focus();
             }
         });
     }
 
-    /// Debounced autosave: every buffer change resets a `glib::timeout_add_local`
-    /// timer; only the *last* keystroke in a burst actually fires the save
-    /// (see `AUTOSAVE_DEBOUNCE_MS`). `glib::SourceId` is `!Send`/tied to
-    /// the default main context, which is fine — everything in
-    /// `aletheia-ui` runs on the GTK main thread.
+    /// Debounced autosave: every buffer change resets a timer; only the
+    /// *last* keystroke in a burst actually fires the save.
     fn wire_autosave(&self, state: &SharedState) {
         let state = state.clone();
         let this = self.clone();
@@ -326,7 +802,10 @@ impl EditorPane {
             let id = glib::timeout_add_local(
                 std::time::Duration::from_millis(AUTOSAVE_DEBOUNCE_MS as u64),
                 move || {
-                    this2.flush_pending_autosave(&state);
+                    // The source is firing right now; forget its id so
+                    // `flush_pending_autosave` doesn't try to remove it.
+                    let _ = this2.inner.autosave_source.borrow_mut().take();
+                    this2.save_buffer(&state);
                     glib::ControlFlow::Break
                 },
             );
@@ -334,15 +813,13 @@ impl EditorPane {
         });
     }
 
-    /// Immediately persist the current buffer contents, bypassing the
-    /// debounce timer. Called both by the debounce timer itself and by
-    /// `load_note`/window-close so switching notes or quitting never loses
-    /// the last few hundred milliseconds of typing.
+    /// Immediately persist the buffer **if an edit is pending**, bypassing
+    /// the debounce timer. Called when switching notes and on window close
+    /// so the last few hundred milliseconds of typing are never lost.
     pub fn flush_pending_autosave(&self, state: &SharedState) {
         // Only write if an edit is actually pending. Without this check,
-        // merely *opening* notes (which now starts in read-only view mode)
-        // would re-save the previous note and bump its `updated_at`,
-        // constantly reshuffling the note list.
+        // merely *opening* notes would re-save the previous note and bump
+        // its `updated_at`, constantly reshuffling the note list.
         let had_pending = match self.inner.autosave_source.borrow_mut().take() {
             Some(src) => {
                 src.remove();
@@ -350,12 +827,15 @@ impl EditorPane {
             }
             None => false,
         };
-        if !had_pending {
+        if had_pending {
+            self.save_buffer(state);
+        }
+    }
+
+    fn save_buffer(&self, state: &SharedState) {
+        if self.inner.current_note.borrow().is_none() {
             return;
         }
-        let Some(_note_id) = *self.inner.current_note.borrow() else {
-            return;
-        };
         let text = self
             .inner
             .source_buffer
@@ -372,76 +852,140 @@ impl EditorPane {
         self.notify_saved();
     }
 
-    fn notify_saved(&self) {
-        if let Some(f) = self.inner.on_saved.borrow().as_ref() {
-            f();
-        }
+    // --- keyboard ---------------------------------------------------------
+
+    fn wire_keys(&self) {
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let this = self.clone();
+        keys.connect_key_pressed(move |_, keyval, _, mods| {
+            let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
+            let alt = mods.contains(gdk::ModifierType::ALT_MASK);
+            let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
+
+            if ctrl && !alt && !shift {
+                if keyval == gdk::Key::b || keyval == gdk::Key::B {
+                    this.wrap_selection("**", "**");
+                    return glib::Propagation::Stop;
+                }
+                if keyval == gdk::Key::i || keyval == gdk::Key::I {
+                    this.wrap_selection("*", "*");
+                    return glib::Propagation::Stop;
+                }
+                if keyval == gdk::Key::u || keyval == gdk::Key::U {
+                    this.wrap_selection("<u>", "</u>");
+                    return glib::Propagation::Stop;
+                }
+                if keyval == gdk::Key::k || keyval == gdk::Key::K {
+                    this.wrap_selection("[", "](url)");
+                    return glib::Propagation::Stop;
+                }
+            }
+            if !ctrl
+                && !alt
+                && !shift
+                && (keyval == gdk::Key::Return || keyval == gdk::Key::KP_Enter)
+                && this.continue_list()
+            {
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        self.inner.source_view.add_controller(keys);
     }
 
-    /// Wires each toolbar button to a source-buffer mutation. All of
-    /// these are intentionally simple, predictable text transforms (wrap
-    /// selection in delimiters, or insert a snippet at the cursor) rather
-    /// than trying to be "smart" about e.g. toggling existing formatting
-    /// off — see HANDOFF.md for "smart toggle" as a nice-to-have
-    /// follow-up once the basics are confirmed working end-to-end.
-    fn wire_toolbar(&self, state: &SharedState) {
+    /// `Enter` inside a list item: start the next item (same bullet /
+    /// next number / unchecked task). On an *empty* item, remove the
+    /// marker instead — the usual way to end a list. Returns `true` if it
+    /// handled the key.
+    fn continue_list(&self) -> bool {
+        let buf = &self.inner.source_buffer;
+        if buf.selection_bounds().is_some() {
+            return false;
+        }
+        let cursor = buf.iter_at_mark(&buf.get_insert());
+        let mut line_start = cursor.clone();
+        line_start.set_line_offset(0);
+        let before = buf.text(&line_start, &cursor, false).to_string();
+        let Some(prefix) = parse_list_prefix(&before) else {
+            return false;
+        };
+
+        let mut line_end = cursor.clone();
+        if !line_end.ends_line() {
+            line_end.forward_to_line_end();
+        }
+        let after = buf.text(&cursor, &line_end, false).to_string();
+
+        if prefix.content.trim().is_empty() && after.trim().is_empty() {
+            // Empty item: end the list by clearing the marker.
+            let mut start = line_start.clone();
+            let mut end = line_end.clone();
+            buf.delete(&mut start, &mut end);
+            return true;
+        }
+
+        let insert = format!("\n{}{}", prefix.indent, prefix.next_marker());
+        buf.insert_at_cursor(&insert);
+        self.inner
+            .source_view
+            .scroll_mark_onscreen(&buf.get_insert());
+        true
+    }
+
+    // --- toolbar ----------------------------------------------------------
+
+    fn wire_toolbar(&self) {
         let wrap = |this: &Self, prefix: &'static str, suffix: &'static str| {
             let this = this.clone();
             move || this.wrap_selection(prefix, suffix)
         };
         let line_prefix = |this: &Self, prefix: &'static str| {
             let this = this.clone();
-            move || this.prefix_current_line(prefix)
+            move || this.toggle_line_prefix(prefix)
         };
+        let tb = &self.inner.toolbar;
 
-        self.inner
-            .toolbar
-            .connect(Action::Bold, wrap(self, "**", "**"));
-        self.inner
-            .toolbar
-            .connect(Action::Italic, wrap(self, "*", "*"));
-        self.inner
-            .toolbar
-            .connect(Action::Underline, wrap(self, "<u>", "</u>"));
-        self.inner
-            .toolbar
-            .connect(Action::Strikethrough, wrap(self, "~~", "~~"));
-        self.inner
-            .toolbar
-            .connect(Action::Highlight, wrap(self, "==", "=="));
-        self.inner
-            .toolbar
-            .connect(Action::Code, wrap(self, "`", "`"));
-        self.inner
-            .toolbar
-            .connect(Action::Link, wrap(self, "[", "](url)"));
+        tb.connect(Action::Bold, wrap(self, "**", "**"));
+        tb.connect(Action::Italic, wrap(self, "*", "*"));
+        tb.connect(Action::Underline, wrap(self, "<u>", "</u>"));
+        tb.connect(Action::Strikethrough, wrap(self, "~~", "~~"));
+        tb.connect(Action::Highlight, wrap(self, "==", "=="));
+        tb.connect(Action::Superscript, wrap(self, "^", "^"));
+        tb.connect(Action::Subscript, wrap(self, "~", "~"));
+        tb.connect(Action::Code, wrap(self, "`", "`"));
+        tb.connect(Action::Link, wrap(self, "[", "](url)"));
 
-        self.inner
-            .toolbar
-            .connect(Action::Heading, line_prefix(self, "# "));
-        self.inner
-            .toolbar
-            .connect(Action::ListBullet, line_prefix(self, "- "));
-        self.inner
-            .toolbar
-            .connect(Action::ListOrdered, line_prefix(self, "1. "));
-        self.inner
-            .toolbar
-            .connect(Action::ListTask, line_prefix(self, "- [ ] "));
-        self.inner.toolbar.connect(Action::Divider, {
+        tb.connect(Action::Heading, {
             let this = self.clone();
-            move || this.insert_at_cursor("\n\n---\n\n")
+            move || this.cycle_heading()
         });
-        self.inner.toolbar.connect(Action::CodeBlock, {
+        tb.connect(Action::ListBullet, line_prefix(self, "- "));
+        tb.connect(Action::ListOrdered, line_prefix(self, "1. "));
+        tb.connect(Action::ListTask, line_prefix(self, "- [ ] "));
+        tb.connect(Action::Quote, line_prefix(self, "> "));
+        tb.connect(Action::Divider, {
             let this = self.clone();
-            move || this.insert_at_cursor("\n```\n\n```\n")
+            move || this.insert_block("\n\n---\n\n", 0)
         });
-        self.inner.toolbar.connect(Action::Table, {
+        tb.connect(Action::CodeBlock, {
             let this = self.clone();
-            move || this.insert_at_cursor("\n| Column A | Column B |\n| --- | --- |\n| | |\n")
+            // Leave the caret on the empty line inside the fence.
+            move || this.insert_block("\n```\n\n```\n", 5)
         });
-
-        self.inner.toolbar.connect(Action::Undo, {
+        tb.connect(Action::Table, {
+            let this = self.clone();
+            move || this.insert_block("\n| Column A | Column B |\n| --- | --- |\n| | |\n", 0)
+        });
+        tb.connect(Action::Indent, {
+            let this = self.clone();
+            move || this.shift_line(true)
+        });
+        tb.connect(Action::Outdent, {
+            let this = self.clone();
+            move || this.shift_line(false)
+        });
+        tb.connect(Action::Undo, {
             let buf = self.inner.source_buffer.clone();
             move || {
                 if buf.can_undo() {
@@ -449,7 +993,7 @@ impl EditorPane {
                 }
             }
         });
-        self.inner.toolbar.connect(Action::Redo, {
+        tb.connect(Action::Redo, {
             let buf = self.inner.source_buffer.clone();
             move || {
                 if buf.can_redo() {
@@ -457,34 +1001,279 @@ impl EditorPane {
                 }
             }
         });
-
-        let _ = state;
     }
 
+    /// Light up toolbar buttons for the formatting around the caret.
+    fn wire_toolbar_state(&self) {
+        let this = self.clone();
+        self.inner
+            .source_buffer
+            .connect_notify_local(Some("cursor-position"), move |buf, _| {
+                let cursor = buf.iter_at_mark(&buf.get_insert());
+                let mut start = cursor.clone();
+                start.set_line_offset(0);
+                let mut end = cursor.clone();
+                if !end.ends_line() {
+                    end.forward_to_line_end();
+                }
+                let line = buf.text(&start, &end, false).to_string();
+                let col = cursor.line_offset().max(0) as usize;
+                let tb = &this.inner.toolbar;
+
+                tb.set_active(Action::Bold, inside_delimited(&line, col, "**"));
+                tb.set_active(Action::Italic, inside_delimited(&line, col, "*"));
+                tb.set_active(Action::Strikethrough, inside_delimited(&line, col, "~~"));
+                tb.set_active(Action::Highlight, inside_delimited(&line, col, "=="));
+                tb.set_active(Action::Code, inside_delimited(&line, col, "`"));
+                let before: String = line.chars().take(col).collect();
+                let after: String = line.chars().skip(col).collect();
+                let in_underline = before
+                    .rfind("<u>")
+                    .map_or(false, |open| before.rfind("</u>").map_or(true, |close| close < open))
+                    && after.contains("</u>");
+                tb.set_active(Action::Underline, in_underline);
+                tb.set_active(Action::Heading, heading_level(&line) > 0);
+                let list = parse_list_prefix(&line);
+                tb.set_active(
+                    Action::ListBullet,
+                    list.as_ref()
+                        .map_or(false, |p| p.task.is_none() && !p.marker.chars().next().map_or(false, |c| c.is_ascii_digit())),
+                );
+                tb.set_active(
+                    Action::ListOrdered,
+                    list.as_ref()
+                        .map_or(false, |p| p.marker.chars().next().map_or(false, |c| c.is_ascii_digit())),
+                );
+                tb.set_active(Action::ListTask, list.as_ref().map_or(false, |p| p.task.is_some()));
+                tb.set_active(Action::Quote, line.trim_start().starts_with('>'));
+            });
+    }
+
+    /// Wrap the selection in `prefix`/`suffix`; if it is already wrapped,
+    /// unwrap it instead. With no selection, insert an empty pair and put
+    /// the caret between the delimiters.
     fn wrap_selection(&self, prefix: &str, suffix: &str) {
         let buf = &self.inner.source_buffer;
-        if let Some((start, end)) = buf.selection_bounds() {
-            let selected = buf.text(&start, &end, false);
-            let replacement = format!("{prefix}{selected}{suffix}");
-            let mut start = start;
-            let mut end = end;
+        if let Some((mut start, mut end)) = buf.selection_bounds() {
+            let selected = buf.text(&start, &end, false).to_string();
+            let already = selected.chars().count() >= prefix.chars().count() + suffix.chars().count()
+                && selected.starts_with(prefix)
+                && selected.ends_with(suffix)
+                // `*x*` inside `**x**` must not be mistaken for italic.
+                && !(prefix == "*" && selected.starts_with("**"));
+            let replacement = if already {
+                selected[prefix.len()..selected.len() - suffix.len()].to_string()
+            } else {
+                format!("{prefix}{selected}{suffix}")
+            };
+            buf.begin_user_action();
             buf.delete(&mut start, &mut end);
             buf.insert(&mut start, &replacement);
+            buf.end_user_action();
         } else {
-            self.insert_at_cursor(&format!("{prefix}{suffix}"));
+            let mut iter = buf.iter_at_mark(&buf.get_insert());
+            buf.insert(&mut iter, &format!("{prefix}{suffix}"));
+            let mut caret = buf.iter_at_mark(&buf.get_insert());
+            caret.backward_chars(suffix.chars().count() as i32);
+            buf.place_cursor(&caret);
         }
+        self.inner.source_view.grab_focus();
     }
 
-    fn insert_at_cursor(&self, text: &str) {
+    /// Insert a block of text at the caret; `back` moves the caret that
+    /// many characters back from the end of the inserted text.
+    fn insert_block(&self, text: &str, back: i32) {
         let buf = &self.inner.source_buffer;
         let mut iter = buf.iter_at_mark(&buf.get_insert());
         buf.insert(&mut iter, text);
+        if back > 0 {
+            let mut caret = buf.iter_at_mark(&buf.get_insert());
+            caret.backward_chars(back);
+            buf.place_cursor(&caret);
+        }
+        self.inner.source_view.grab_focus();
     }
 
-    fn prefix_current_line(&self, prefix: &str) {
+    /// Add `prefix` at the start of the current line, or remove it if the
+    /// line already has it. For the list prefixes (`- `, `1. `, `- [ ] `)
+    /// the same kind toggles off, and a *different* list kind is replaced.
+    fn toggle_line_prefix(&self, prefix: &str) {
         let buf = &self.inner.source_buffer;
-        let mut iter = buf.iter_at_mark(&buf.get_insert());
-        iter.set_line_offset(0);
-        buf.insert(&mut iter, prefix);
+        let cursor = buf.iter_at_mark(&buf.get_insert());
+        let mut start = cursor.clone();
+        start.set_line_offset(0);
+        let mut end = cursor.clone();
+        if !end.ends_line() {
+            end.forward_to_line_end();
+        }
+        let line = buf.text(&start, &end, false).to_string();
+        let is_list_action = matches!(prefix, "- " | "1. " | "- [ ] ");
+
+        buf.begin_user_action();
+        if is_list_action {
+            let existing = parse_list_prefix(&line);
+            let indent_chars = existing.as_ref().map_or(0, |p| p.indent.chars().count());
+            let marker_chars = existing.as_ref().map(|p| {
+                p.indent.chars().count()
+                    + p.marker.chars().count()
+                    + if p.task.is_some() { 4 } else { 0 }
+            });
+            let same_kind = existing.as_ref().map_or(false, |p| {
+                let numbered = p.marker.chars().next().map_or(false, |c| c.is_ascii_digit());
+                match prefix {
+                    "1. " => numbered,
+                    "- [ ] " => p.task.is_some(),
+                    _ => !numbered && p.task.is_none(),
+                }
+            });
+            if let Some(total) = marker_chars {
+                let mut s = start.clone();
+                s.forward_chars(indent_chars as i32);
+                let mut e = start.clone();
+                e.forward_chars(total as i32);
+                buf.delete(&mut s, &mut e);
+            }
+            if !same_kind {
+                let mut at = buf.iter_at_mark(&buf.get_insert());
+                at.set_line_offset(0);
+                at.forward_chars(indent_chars as i32);
+                buf.insert(&mut at, prefix);
+            }
+        } else if line.starts_with(prefix) {
+            let mut s = start.clone();
+            let mut e = start.clone();
+            e.forward_chars(prefix.chars().count() as i32);
+            buf.delete(&mut s, &mut e);
+        } else {
+            let mut at = start.clone();
+            buf.insert(&mut at, prefix);
+        }
+        buf.end_user_action();
+        self.inner.source_view.grab_focus();
+    }
+
+    /// H1 -> H2 -> H3 -> plain text -> H1 ... on the current line.
+    fn cycle_heading(&self) {
+        let buf = &self.inner.source_buffer;
+        let cursor = buf.iter_at_mark(&buf.get_insert());
+        let mut start = cursor.clone();
+        start.set_line_offset(0);
+        let mut end = cursor.clone();
+        if !end.ends_line() {
+            end.forward_to_line_end();
+        }
+        let line = buf.text(&start, &end, false).to_string();
+        let level = heading_level(&line);
+
+        buf.begin_user_action();
+        let mut s = start.clone();
+        if level > 0 {
+            let mut e = start.clone();
+            e.forward_chars(level as i32 + 1); // the #s and the space
+            buf.delete(&mut s, &mut e);
+        }
+        let next = if level >= 3 { 0 } else { level + 1 };
+        if next > 0 {
+            let mut at = buf.iter_at_mark(&buf.get_insert());
+            at.set_line_offset(0);
+            buf.insert(&mut at, &format!("{} ", "#".repeat(next)));
+        }
+        buf.end_user_action();
+        self.inner.source_view.grab_focus();
+    }
+
+    /// Indent / outdent the current line (nested list items need 2 spaces
+    /// under a bullet, 3 under a number).
+    fn shift_line(&self, indent: bool) {
+        let buf = &self.inner.source_buffer;
+        let cursor = buf.iter_at_mark(&buf.get_insert());
+        let mut start = cursor.clone();
+        start.set_line_offset(0);
+        let mut end = cursor.clone();
+        if !end.ends_line() {
+            end.forward_to_line_end();
+        }
+        let line = buf.text(&start, &end, false).to_string();
+        let step = match parse_list_prefix(&line) {
+            Some(p) if p.marker.chars().next().map_or(false, |c| c.is_ascii_digit()) => 3,
+            _ => 2,
+        };
+        buf.begin_user_action();
+        if indent {
+            let mut at = start.clone();
+            buf.insert(&mut at, &" ".repeat(step));
+        } else {
+            let spaces = line.chars().take_while(|c| *c == ' ').count().min(step);
+            if spaces > 0 {
+                let mut s = start.clone();
+                let mut e = start.clone();
+                e.forward_chars(spaces as i32);
+                buf.delete(&mut s, &mut e);
+            }
+        }
+        buf.end_user_action();
+        self.inner.source_view.grab_focus();
+    }
+
+    // --- links in the rendered view ------------------------------------------
+
+    /// Click a link in the rendered view to open it in the default
+    /// browser; hovering one shows a pointer cursor.
+    fn wire_preview_links(&self) {
+        let view = self.inner.preview_view.clone();
+
+        let href_at = {
+            let this = self.clone();
+            let view = view.clone();
+            move |x: f64, y: f64| -> Option<String> {
+                let (bx, by) =
+                    view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+                let iter = view.iter_at_location(bx, by)?;
+                this.inner.preview.href_at_iter(&iter)
+            }
+        };
+
+        let click = gtk::GestureClick::new();
+        click.set_button(1);
+        {
+            let href_at = href_at.clone();
+            let view = view.clone();
+            click.connect_released(move |_, _, x, y| {
+                // Finishing a drag-select over a link is not a click.
+                if view.buffer().has_selection() {
+                    return;
+                }
+                if let Some(href) = href_at(x, y) {
+                    open_link(&href);
+                }
+            });
+        }
+        view.add_controller(click);
+
+        let motion = gtk::EventControllerMotion::new();
+        {
+            let view = view.clone();
+            motion.connect_motion(move |_, x, y| {
+                let name = if href_at(x, y).is_some() { "pointer" } else { "text" };
+                view.set_cursor_from_name(Some(name));
+            });
+        }
+        view.add_controller(motion);
+    }
+}
+
+/// Open `href` with the desktop's default handler — only for schemes that
+/// are safe to hand off (web and mail links).
+fn open_link(href: &str) {
+    let lower = href.trim().to_ascii_lowercase();
+    if !(lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("mailto:"))
+    {
+        log::info!("not opening link with unsupported scheme: {href}");
+        return;
+    }
+    if let Err(e) = gio::AppInfo::launch_default_for_uri(href.trim(), gio::AppLaunchContext::NONE) {
+        log::warn!("could not open {href}: {e}");
     }
 }

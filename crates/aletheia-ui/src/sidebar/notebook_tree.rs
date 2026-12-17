@@ -26,12 +26,15 @@
 
 use crate::state::SharedState;
 use crate::widgets::{confirm, prompt_text};
-use aletheia_core::{NoteId, Notebook, NotebookId, NotebookKind};
+use aletheia_core::{Notebook, NotebookId, NotebookKind, NoteId};
 use aletheia_icons::{IconName, IconVariant};
 use gtk::prelude::*;
 use gtk::{Align, Box as GtkBox, GestureClick, Label, Orientation};
 use std::cell::RefCell;
 use std::rc::Rc;
+
+/// Maximum nesting level drawn in the sidebar.
+const MAX_TREE_DEPTH: usize = 32;
 
 struct Inner {
     state: SharedState,
@@ -161,6 +164,12 @@ impl NotebookTree {
         }
     }
 
+    /// Lets the sidebar report a non-notebook structural change (tag
+    /// deleted) through the same "refresh everything" callback.
+    pub fn emit_changed_public(&self) {
+        self.emit_changed();
+    }
+
     fn emit_changed(&self) {
         if let Some(f) = self.inner.on_changed.borrow().as_ref() {
             f();
@@ -229,26 +238,20 @@ impl NotebookTree {
             .map(|n| n.name.clone())
             .unwrap_or_default();
         let this = self.clone();
-        prompt_text(
-            self.parent_window().as_ref(),
-            "Rename",
-            &current,
-            "Rename",
-            move |name| {
-                let updated = {
-                    let mut ws = state.workspace.borrow_mut();
-                    ws.notebook_mut(id).ok().map(|nb| {
-                        nb.name = name;
-                        nb.clone()
-                    })
-                };
-                if let Some(nb) = updated {
-                    let _ = state.store.save_notebook(&nb);
-                    this.rebuild(&state);
-                    this.emit_changed();
-                }
-            },
-        );
+        prompt_text(self.parent_window().as_ref(), "Rename", &current, "Rename", move |name| {
+            let updated = {
+                let mut ws = state.workspace.borrow_mut();
+                ws.notebook_mut(id).ok().map(|nb| {
+                    nb.name = name;
+                    nb.clone()
+                })
+            };
+            if let Some(nb) = updated {
+                let _ = state.store.save_notebook(&nb);
+                this.rebuild(&state);
+                this.emit_changed();
+            }
+        });
     }
 
     /// Deletes the entry and everything nested below it. Notes inside are
@@ -285,7 +288,7 @@ impl NotebookTree {
                     let mut ws = state.workspace.borrow_mut();
                     let orphaned: Vec<NoteId> = ws
                         .all_notes()
-                        .filter(|n| n.notebook_id.is_some_and(|nb| ids.contains(&nb)))
+                        .filter(|n| n.notebook_id.map_or(false, |nb| ids.contains(&nb)))
                         .map(|n| n.id)
                         .collect();
                     for note_id in orphaned {
@@ -304,7 +307,7 @@ impl NotebookTree {
                 let selected_gone = state
                     .selected_notebook
                     .borrow()
-                    .is_some_and(|sel| ids.contains(&sel));
+                    .map_or(false, |sel| ids.contains(&sel));
                 this.rebuild(&state);
                 if selected_gone {
                     this.emit_selected(None);
@@ -353,6 +356,11 @@ impl NotebookTree {
         selected: Option<NotebookId>,
         state: &SharedState,
     ) {
+        // A corrupt database could contain a notebook cycle; never recurse
+        // without bound (that is a hard stack overflow, not a panic).
+        if depth > MAX_TREE_DEPTH {
+            return;
+        }
         for notebook in ws.child_notebooks(parent) {
             let has_children = !ws.child_notebooks(Some(notebook.id)).is_empty();
             let count = ws.display_note_count(notebook.id);
@@ -413,13 +421,20 @@ impl NotebookTree {
                 click.connect_pressed(move |gesture, _, _, _| {
                     // Don't let the row's own "select" gesture also fire.
                     gesture.set_state(gtk::EventSequenceState::Claimed);
-                    let mut ws = state.workspace.borrow_mut();
-                    if let Ok(nb) = ws.notebook_mut(nb_id) {
-                        nb.expanded = !nb.expanded;
-                        let updated = nb.clone();
-                        drop(ws);
+                    let updated = {
+                        let mut ws = state.workspace.borrow_mut();
+                        ws.notebook_mut(nb_id).ok().map(|nb| {
+                            nb.expanded = !nb.expanded;
+                            nb.clone()
+                        })
+                    };
+                    if let Some(updated) = updated {
                         let _ = state.store.save_notebook(&updated);
-                        this.rebuild(&state);
+                        // Rebuild after this handler returns: it destroys
+                        // the very row the click came from.
+                        let state = state.clone();
+                        let this = this.clone();
+                        glib::idle_add_local_once(move || this.rebuild(&state));
                     }
                 });
                 chevron.add_controller(click);
@@ -463,7 +478,8 @@ impl NotebookTree {
         click.set_button(1);
         let this = self.clone();
         click.connect_pressed(move |_, _, _, _| {
-            this.emit_selected(id);
+            let this = this.clone();
+            glib::idle_add_local_once(move || this.emit_selected(id));
         });
         row.add_controller(click);
 

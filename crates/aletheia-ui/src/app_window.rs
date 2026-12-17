@@ -17,14 +17,17 @@
 //! `Ctrl+2`); the collapsed state is persisted too, and un-collapsing
 //! restores the last dragged width.
 
-use crate::config::{MAX_NOTELIST_WIDTH, MAX_SIDEBAR_WIDTH, MIN_NOTELIST_WIDTH, MIN_SIDEBAR_WIDTH};
+use crate::config::{
+    MAX_NOTELIST_WIDTH, MAX_SIDEBAR_WIDTH, MIN_NOTELIST_WIDTH, MIN_SIDEBAR_WIDTH,
+};
 use crate::editor::EditorPane;
 use crate::notelist::NoteList;
 use crate::sidebar::Sidebar;
 use crate::state::SharedState;
 use crate::style;
 use crate::titlebar::Titlebar;
-use aletheia_core::Note;
+use crate::widgets::confirm;
+use aletheia_core::{Note, NoteId};
 use gtk::prelude::*;
 use gtk::{gio, Application, ApplicationWindow, Box as GtkBox, Orientation};
 use std::cell::Cell;
@@ -246,18 +249,34 @@ impl AppWindow {
             let sidebar2 = sidebar.clone();
             sidebar.connect_notebook_selected(move |notebook_id| {
                 *state.selected_notebook.borrow_mut() = notebook_id;
+                *state.selected_tag.borrow_mut() = None;
                 sidebar2.rebuild(&state); // move the selection highlight
                 note_list.set_notebook(notebook_id, &state);
             });
         }
         {
-            // Notebook/folder created, renamed or deleted: refresh the note
-            // list header and rows.
+            // A tag row was clicked (or clicked again to clear): list that
+            // tag's notes across every notebook.
             let state = state.clone();
             let note_list = note_list.clone();
+            let sidebar2 = sidebar.clone();
+            sidebar.connect_tag_selected(move |tag| {
+                *state.selected_tag.borrow_mut() = tag;
+                *state.selected_notebook.borrow_mut() = None;
+                sidebar2.rebuild(&state);
+                note_list.set_notebook(None, &state);
+            });
+        }
+        {
+            // Notebook/folder/tag created, renamed or deleted: refresh the
+            // note list (header + rows) and the editor's breadcrumb/tags.
+            let state = state.clone();
+            let note_list = note_list.clone();
+            let editor = editor.clone();
             sidebar.connect_changed(move || {
                 let current = *state.selected_notebook.borrow();
                 note_list.set_notebook(current, &state);
+                editor.refresh_header(&state);
             });
         }
         {
@@ -274,6 +293,154 @@ impl AppWindow {
             let note_list = note_list.clone();
             let state = state.clone();
             editor.connect_saved(move || note_list.rebuild(&state));
+        }
+        {
+            // Pin / favourite / tags changed in the editor header.
+            let note_list = note_list.clone();
+            let sidebar = sidebar.clone();
+            let state = state.clone();
+            editor.connect_changed(move || {
+                note_list.rebuild(&state);
+                sidebar.rebuild(&state);
+            });
+        }
+        {
+            // Pin / favourite / move changed from the note list's menu.
+            let note_list2 = note_list.clone();
+            let sidebar = sidebar.clone();
+            let editor = editor.clone();
+            let state = state.clone();
+            note_list.connect_changed(move || {
+                note_list2.rebuild(&state);
+                sidebar.rebuild(&state);
+                editor.refresh_header(&state);
+            });
+        }
+
+        // --- deleting a note (note-list menu and editor details popover) ------
+        let request_delete: Rc<dyn Fn(NoteId)> = {
+            let state = state.clone();
+            let window = window.clone();
+            let note_list = note_list.clone();
+            let sidebar = sidebar.clone();
+            let editor = editor.clone();
+            Rc::new(move |id: NoteId| {
+                let title = state
+                    .workspace
+                    .borrow()
+                    .note(id)
+                    .map(|n| n.title.trim().to_string())
+                    .unwrap_or_default();
+                let title = if title.is_empty() {
+                    "Untitled".to_string()
+                } else {
+                    title
+                };
+                let state = state.clone();
+                let note_list = note_list.clone();
+                let sidebar = sidebar.clone();
+                let editor = editor.clone();
+                confirm(
+                    Some(window.upcast_ref::<gtk::Window>()),
+                    &format!("Delete \"{title}\"?"),
+                    "This permanently deletes the note.",
+                    "Delete",
+                    move || {
+                        let was_open = *state.selected_note.borrow() == Some(id);
+                        if was_open {
+                            // Cancels (never flushes) the pending autosave.
+                            editor.show_empty(&state);
+                        }
+                        state.delete_note(id);
+                        if was_open {
+                            let next = state
+                                .workspace
+                                .borrow()
+                                .all_notes()
+                                .max_by_key(|n| n.updated_at)
+                                .map(|n| n.id);
+                            if let Some(next) = next {
+                                editor.load_note(next, &state);
+                            }
+                        }
+                        note_list.rebuild(&state);
+                        sidebar.rebuild(&state);
+                    },
+                );
+            })
+        };
+        {
+            let f = request_delete.clone();
+            note_list.connect_delete_requested(move |id| f(id));
+        }
+        {
+            let f = request_delete.clone();
+            editor.connect_delete_requested(move |id| f(id));
+        }
+
+        // --- search ---------------------------------------------------------------
+        let open_search: Rc<dyn Fn()> = {
+            let layout = layout.clone();
+            let note_list = note_list.clone();
+            Rc::new(move || {
+                if layout.state.ui.borrow().notelist_collapsed {
+                    layout.set_notelist_collapsed(false);
+                }
+                note_list.focus_search();
+            })
+        };
+        {
+            let f = open_search.clone();
+            sidebar.search_button.connect_clicked(move |_| f());
+        }
+        {
+            let f = open_search.clone();
+            titlebar.search_button.connect_clicked(move |_| f());
+        }
+        {
+            let f = open_search.clone();
+            editor.connect_search_requested(move || f());
+        }
+        {
+            let action = gio::SimpleAction::new("search", None);
+            let f = open_search.clone();
+            action.connect_activate(move |_, _| f());
+            window.add_action(&action);
+            app.set_accels_for_action("win.search", &["<Ctrl>F"]);
+        }
+
+        // --- read / edit mode, fullscreen -------------------------------------------
+        {
+            let editor = editor.clone();
+            titlebar.mode_button.connect_clicked(move |_| editor.toggle_mode());
+        }
+        {
+            let action = gio::SimpleAction::new("toggle-mode", None);
+            let editor = editor.clone();
+            action.connect_activate(move |_, _| editor.toggle_mode());
+            window.add_action(&action);
+            app.set_accels_for_action("win.toggle-mode", &["<Ctrl>E"]);
+        }
+        let toggle_fullscreen: Rc<dyn Fn()> = {
+            let window = window.clone();
+            Rc::new(move || {
+                if window.is_fullscreen() {
+                    window.unfullscreen();
+                } else {
+                    window.fullscreen();
+                }
+            })
+        };
+        {
+            let f = toggle_fullscreen.clone();
+            titlebar.fullscreen_button.connect_clicked(move |_| f());
+        }
+        {
+            let action = gio::SimpleAction::new("toggle-fullscreen", None);
+            let f = toggle_fullscreen.clone();
+            action.connect_activate(move |_, _| f());
+            window.add_action(&action);
+            app.set_accels_for_action("win.toggle-fullscreen", &["F11"]);
         }
 
         // --- creating notes: always opens in edit mode ------------------------
@@ -296,9 +463,7 @@ impl AppWindow {
         };
         {
             let create_note = create_note.clone();
-            titlebar
-                .new_note_button
-                .connect_clicked(move |_| create_note());
+            titlebar.new_note_button.connect_clicked(move |_| create_note());
         }
         {
             let action = gio::SimpleAction::new("new-note", None);
@@ -332,6 +497,8 @@ impl AppWindow {
         if let Some(id) = first_note_id {
             editor.load_note(id, &state);
             note_list.rebuild(&state);
+        } else {
+            editor.show_empty(&state);
         }
 
         // --- flush autosave + layout on close ---------------------------------

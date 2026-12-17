@@ -352,7 +352,14 @@ fn parse_list(lines: &[&str], i: &mut usize, end: usize, min_indent: usize) -> B
         // / nested blocks), stopping at the next sibling marker or a
         // clearly-dedented line.
         let mut item_lines: Vec<String> = Vec::new();
-        let first_content = strip_indent(line, marker.width);
+        // NOTE: `strip_indent` only removes *whitespace*, so it can never
+        // remove the marker itself (`- `, `1. `, `- [ ] `). Slice past the
+        // marker by byte width instead (markers are pure ASCII, so
+        // `marker.width` is always a char boundary; `get` keeps it
+        // panic-free regardless). Using `strip_indent` here made the item
+        // content `- foo` again, so parsing the item re-entered
+        // `parse_list` on identical input forever -> stack overflow.
+        let first_content = line.get(marker.width..).unwrap_or("");
         item_lines.push(first_content.to_string());
         *i += 1;
         while *i < end {
@@ -688,5 +695,23 @@ mod tests {
         let blocks = parse_blocks("para text\n# Heading");
         assert_eq!(blocks.len(), 2);
         assert!(matches!(blocks[1], Block::Heading { level: 1, .. }));
+    }
+
+    #[test]
+    fn list_item_content_excludes_the_marker() {
+        // Regression: the marker used to stay in the item text, so parsing
+        // never terminated (stack overflow).
+        let blocks = parse_blocks("- one");
+        let Block::List { items, .. } = &blocks[0] else {
+            panic!("expected list")
+        };
+        assert_eq!(items[0].blocks, vec![Block::Paragraph(vec![crate::ast::Inline::Text("one".into())])]);
+    }
+
+    #[test]
+    fn empty_and_task_and_nested_items_terminate() {
+        for src in ["- ", "1. ", "- [ ] ", "- [x] done", "- a\n  - b\n    - c", "1. a\n   1. b", "- - - x", "> - quote item"] {
+            let _ = parse_blocks(src);
+        }
     }
 }

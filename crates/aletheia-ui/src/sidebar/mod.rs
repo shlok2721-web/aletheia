@@ -9,11 +9,15 @@ pub use notebook_tree::NotebookTree;
 
 use crate::config::MIN_SIDEBAR_WIDTH;
 use crate::state::SharedState;
-use crate::widgets::IconButton;
-use aletheia_core::{NotebookId, NotebookKind};
-use aletheia_icons::IconName;
+use crate::widgets::{confirm, IconButton};
+use aletheia_core::{NotebookId, NotebookKind, TagId};
+use aletheia_icons::{IconName, IconVariant};
 use gtk::prelude::*;
 use gtk::{Align, Box as GtkBox, Label, Orientation, ScrolledWindow};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+type TagCallback = Rc<RefCell<Option<Box<dyn Fn(Option<TagId>)>>>>;
 
 #[derive(Clone)]
 pub struct Sidebar {
@@ -22,6 +26,12 @@ pub struct Sidebar {
     /// The `<` button in the header; `AppWindow` connects it to collapse
     /// the whole sidebar pane.
     pub collapse_button: IconButton,
+    /// Magnifier in the header; `AppWindow` connects it to the note-list
+    /// search.
+    pub search_button: IconButton,
+    tags_section: GtkBox,
+    tags_list: GtkBox,
+    on_tag: TagCallback,
 }
 
 impl Sidebar {
@@ -61,18 +71,33 @@ impl Sidebar {
         let collapse_all_btn = IconButton::with_size(IconName::CollapseAll, 13);
         collapse_all_btn.set_tooltip("Collapse all");
         let add_btn = IconButton::with_size(IconName::Plus, 13);
-        add_btn
-            .set_tooltip("New top-level notebook or folder (right-click an entry for nested ones)");
+        add_btn.set_tooltip("New top-level notebook or folder (right-click an entry for nested ones)");
         section.append(&collapse_all_btn.widget);
         section.append(&add_btn.widget);
         widget.append(&section);
 
         // --- scrollable tree --------------------------------------------
         let tree = NotebookTree::new(state);
+
+        // Tags live below the notebook tree inside the same scroller.
+        let tags_section = GtkBox::new(Orientation::Vertical, 0);
+        let tags_label = Label::builder()
+            .label("TAGS")
+            .halign(Align::Start)
+            .css_classes(["al-sidebar-section-label"])
+            .build();
+        tags_section.append(&tags_label);
+        let tags_list = GtkBox::new(Orientation::Vertical, 0);
+        tags_section.append(&tags_list);
+        tags_section.set_visible(false);
+
+        let content = GtkBox::new(Orientation::Vertical, 0);
+        content.append(tree.widget());
+        content.append(&tags_section);
         let scroller = ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vexpand(true)
-            .child(tree.widget())
+            .child(&content)
             .build();
         widget.append(&scroller);
 
@@ -118,12 +143,117 @@ impl Sidebar {
             });
         }
 
-        tree.rebuild(state);
-
-        Self {
+        let this = Self {
             widget,
             tree,
             collapse_button: collapse_btn,
+            search_button: search_btn,
+            tags_section,
+            tags_list,
+            on_tag: Rc::new(RefCell::new(None)),
+        };
+        this.rebuild(state);
+        this
+    }
+
+    /// Fired when a tag row is clicked (`Some`) or the active one is
+    /// clicked again to clear the filter (`None`).
+    pub fn connect_tag_selected(&self, f: impl Fn(Option<TagId>) + 'static) {
+        *self.on_tag.borrow_mut() = Some(Box::new(f));
+    }
+
+    fn emit_tag(&self, tag: Option<TagId>) {
+        if let Some(f) = self.on_tag.borrow().as_ref() {
+            f(tag);
+        }
+    }
+
+    fn rebuild_tags(&self, state: &SharedState) {
+        while let Some(child) = self.tags_list.first_child() {
+            self.tags_list.remove(&child);
+        }
+        let ws = state.workspace.borrow();
+        let mut tags: Vec<_> = ws.all_tags().collect();
+        tags.sort_by_key(|t| t.name.to_lowercase());
+        self.tags_section.set_visible(!tags.is_empty());
+        let selected = *state.selected_tag.borrow();
+
+        for tag in tags {
+            let id = tag.id;
+            let count = ws.notes_with_tag(id).count();
+            let row = GtkBox::new(Orientation::Horizontal, 6);
+            row.set_margin_start(10);
+            row.add_css_class("al-notebook-row");
+            if selected == Some(id) {
+                row.add_css_class("selected");
+            }
+            let icon = gtk::Image::from_resource(&IconName::Tag.resource_path(
+                if selected == Some(id) {
+                    IconVariant::Accent
+                } else {
+                    IconVariant::Default
+                },
+            ));
+            icon.set_pixel_size(13);
+            row.append(&icon);
+            let name = Label::builder()
+                .label(&tag.name)
+                .halign(Align::Start)
+                .hexpand(true)
+                .css_classes(["al-notebook-name"])
+                .build();
+            name.set_ellipsize(pango::EllipsizeMode::End);
+            row.append(&name);
+            let count_label = Label::builder()
+                .label(count.to_string())
+                .css_classes(["al-notebook-count"])
+                .build();
+            row.append(&count_label);
+
+            let click = gtk::GestureClick::new();
+            click.set_button(1);
+            let this = self.clone();
+            let is_selected = selected == Some(id);
+            click.connect_pressed(move |_, _, _, _| {
+                let this = this.clone();
+                glib::idle_add_local_once(move || {
+                    this.emit_tag(if is_selected { None } else { Some(id) });
+                });
+            });
+            row.add_controller(click);
+
+            // Right click: delete the tag (notes keep existing).
+            let right = gtk::GestureClick::new();
+            right.set_button(3);
+            let this = self.clone();
+            let state = state.clone();
+            let tag_name = tag.name.clone();
+            right.connect_pressed(move |_, _, _, _| {
+                let this2 = this.clone();
+                let state = state.clone();
+                let window = this
+                    .widget
+                    .root()
+                    .and_then(|r| r.downcast::<gtk::Window>().ok());
+                confirm(
+                    window.as_ref(),
+                    &format!("Delete tag \"{tag_name}\"?"),
+                    "The tag is removed from every note. The notes themselves are kept.",
+                    "Delete tag",
+                    move || {
+                        let was_filtering = *state.selected_tag.borrow() == Some(id);
+                        state.delete_tag(id);
+                        this2.rebuild(&state);
+                        if was_filtering {
+                            this2.emit_tag(None);
+                        }
+                        this2.tree.emit_changed_public();
+                    },
+                );
+            });
+            row.add_controller(right);
+
+            self.tags_list.append(&row);
         }
     }
 
@@ -138,6 +268,7 @@ impl Sidebar {
 
     pub fn rebuild(&self, state: &SharedState) {
         self.tree.rebuild(state);
+        self.rebuild_tags(state);
     }
 }
 

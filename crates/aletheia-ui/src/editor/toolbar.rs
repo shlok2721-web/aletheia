@@ -19,26 +19,25 @@ use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
-    InsertElement,
     Heading,
     Bold,
     Italic,
     Underline,
     Strikethrough,
     Highlight,
-    TextColor,
+    Superscript,
+    Subscript,
     Link,
     ListBullet,
     ListOrdered,
     ListTask,
+    Quote,
     Undo,
     Redo,
     Code,
     CodeBlock,
     Table,
-    OutlineList,
     Divider,
-    AlignLeft,
     Indent,
     Outdent,
 }
@@ -62,35 +61,29 @@ impl Toolbar {
             buttons.insert(action, btn);
         };
 
-        add(Action::InsertElement, IconName::Plus, "Insert");
-        add(Action::Heading, IconName::Heading, "Heading");
+        add(Action::Heading, IconName::Heading, "Heading — click to cycle H1 / H2 / H3 / off");
         separator(&widget);
         add(Action::Bold, IconName::Bold, "Bold (Ctrl+B)");
         add(Action::Italic, IconName::Italic, "Italic (Ctrl+I)");
         add(Action::Underline, IconName::Underline, "Underline (Ctrl+U)");
-        add(
-            Action::Strikethrough,
-            IconName::Strikethrough,
-            "Strikethrough",
-        );
+        add(Action::Strikethrough, IconName::Strikethrough, "Strikethrough");
         add(Action::Highlight, IconName::Highlighter, "Highlight");
-        add(Action::TextColor, IconName::TextColor, "Text color");
+        add(Action::Superscript, IconName::Superscript, "Superscript");
+        add(Action::Subscript, IconName::Subscript, "Subscript");
         separator(&widget);
-        add(Action::Link, IconName::Link, "Insert link");
+        add(Action::Link, IconName::Link, "Link (Ctrl+K)");
         add(Action::ListBullet, IconName::ListBullet, "Bulleted list");
         add(Action::ListOrdered, IconName::ListOrdered, "Numbered list");
         add(Action::ListTask, IconName::ListTask, "Task list");
+        add(Action::Quote, IconName::Blockquote, "Quote");
         separator(&widget);
         add(Action::Code, IconName::Code, "Inline code");
         add(Action::CodeBlock, IconName::CodeBlock, "Code block");
         add(Action::Table, IconName::Table, "Insert table");
-        add(Action::OutlineList, IconName::OutlineList, "Outline");
         add(Action::Divider, IconName::Divider, "Divider");
         separator(&widget);
-        add(Action::AlignLeft, IconName::AlignLeft, "Align left");
         add(Action::Outdent, IconName::Outdent, "Outdent");
         add(Action::Indent, IconName::Indent, "Indent");
-        separator(&widget);
 
         let spacer = GtkBox::new(Orientation::Horizontal, 0);
         spacer.set_hexpand(true);
