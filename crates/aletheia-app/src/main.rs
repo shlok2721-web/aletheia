@@ -42,7 +42,7 @@ fn main() -> glib::ExitCode {
 
     let app = gtk::Application::builder()
         .application_id(APP_ID)
-        .flags(gio::ApplicationFlags::HANDLE_OPEN)
+        .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
 
     // `--editUI` (alias `--edit-ui`): live-edit the UI. Creates and opens
