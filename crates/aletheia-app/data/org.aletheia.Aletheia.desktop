@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Aletheia
+Comment=Fast Markdown + HTML note taking
+Exec=aletheia
+Icon=org.aletheia.Aletheia
+Terminal=false
+Categories=Office;TextEditor;
+# TODO (HANDOFF.md): generate real app icon assets at the required sizes
+# (16..512px + scalable) from assets in aletheia-icons/assets/icons and
+# install this .desktop file + icons via the eventual packaging step
+# (flatpak manifest / distro package / meson install rules). Not needed
+# to build and run the app from `cargo run`, only for a proper installed
+# desktop integration.

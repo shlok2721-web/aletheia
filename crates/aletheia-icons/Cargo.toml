@@ -1,0 +1,18 @@
+[package]
+name = "aletheia-icons"
+description = "Embeds the Helix icon pack (assets/icons) as a GResource bundle and exposes a typed IconName API for aletheia-ui."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[dependencies]
+gio.workspace  = true
+glib.workspace = true
+
+[build-dependencies]
+glib-build-tools.workspace = true

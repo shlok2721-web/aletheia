@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Generated manifest for the Helix icon pack. If icons are added or
+  removed under assets/icons/svg or assets/icons/svg-accent, regenerate
+  this file by re-running:
+    scripts/regen_gresource_xml.sh   (see that script next to this file
+    at the crate root once added — tracked as a HANDOFF.md TODO so the
+    list never silently drifts from the files on disk).
+-->
+<gresources>
+  <gresource prefix="/org/aletheia/Aletheia/icons">
+    <file compressed="true" alias="svg/align-left.svg">icons/svg/align-left.svg</file>
+    <file compressed="true" alias="svg/all-notes.svg">icons/svg/all-notes.svg</file>
+    <file compressed="true" alias="svg/app-logo.svg">icons/svg/app-logo.svg</file>
+    <file compressed="true" alias="svg/blockquote.svg">icons/svg/blockquote.svg</file>
+    <file compressed="true" alias="svg/bold.svg">icons/svg/bold.svg</file>
+    <file compressed="true" alias="svg/calendar.svg">icons/svg/calendar.svg</file>
+    <file compressed="true" alias="svg/chevron-down.svg">icons/svg/chevron-down.svg</file>
+    <file compressed="true" alias="svg/chevron-left.svg">icons/svg/chevron-left.svg</file>
+    <file compressed="true" alias="svg/chevron-right.svg">icons/svg/chevron-right.svg</file>
+    <file compressed="true" alias="svg/close.svg">icons/svg/close.svg</file>
+    <file compressed="true" alias="svg/code-block.svg">icons/svg/code-block.svg</file>
+    <file compressed="true" alias="svg/code.svg">icons/svg/code.svg</file>
+    <file compressed="true" alias="svg/collapse-all.svg">icons/svg/collapse-all.svg</file>
+    <file compressed="true" alias="svg/command.svg">icons/svg/command.svg</file>
+    <file compressed="true" alias="svg/divider.svg">icons/svg/divider.svg</file>
+    <file compressed="true" alias="svg/eye.svg">icons/svg/eye.svg</file>
+    <file compressed="true" alias="svg/folder-open.svg">icons/svg/folder-open.svg</file>
+    <file compressed="true" alias="svg/folder.svg">icons/svg/folder.svg</file>
+    <file compressed="true" alias="svg/frame.svg">icons/svg/frame.svg</file>
+    <file compressed="true" alias="svg/fullscreen.svg">icons/svg/fullscreen.svg</file>
+    <file compressed="true" alias="svg/heading.svg">icons/svg/heading.svg</file>
+    <file compressed="true" alias="svg/highlighter.svg">icons/svg/highlighter.svg</file>
+    <file compressed="true" alias="svg/history.svg">icons/svg/history.svg</file>
+    <file compressed="true" alias="svg/indent.svg">icons/svg/indent.svg</file>
+    <file compressed="true" alias="svg/info.svg">icons/svg/info.svg</file>
+    <file compressed="true" alias="svg/italic.svg">icons/svg/italic.svg</file>
+    <file compressed="true" alias="svg/link.svg">icons/svg/link.svg</file>
+    <file compressed="true" alias="svg/list-bullet.svg">icons/svg/list-bullet.svg</file>
+    <file compressed="true" alias="svg/list-ordered.svg">icons/svg/list-ordered.svg</file>
+    <file compressed="true" alias="svg/list-task.svg">icons/svg/list-task.svg</file>
+    <file compressed="true" alias="svg/maximize.svg">icons/svg/maximize.svg</file>
+    <file compressed="true" alias="svg/minimize.svg">icons/svg/minimize.svg</file>
+    <file compressed="true" alias="svg/outdent.svg">icons/svg/outdent.svg</file>
+    <file compressed="true" alias="svg/outline-list.svg">icons/svg/outline-list.svg</file>
+    <file compressed="true" alias="svg/pin.svg">icons/svg/pin.svg</file>
+    <file compressed="true" alias="svg/plus.svg">icons/svg/plus.svg</file>
+    <file compressed="true" alias="svg/redo.svg">icons/svg/redo.svg</file>
+    <file compressed="true" alias="svg/search.svg">icons/svg/search.svg</file>
+    <file compressed="true" alias="svg/settings.svg">icons/svg/settings.svg</file>
+    <file compressed="true" alias="svg/sort-left.svg">icons/svg/sort-left.svg</file>
+    <file compressed="true" alias="svg/sort-right.svg">icons/svg/sort-right.svg</file>
+    <file compressed="true" alias="svg/star.svg">icons/svg/star.svg</file>
+    <file compressed="true" alias="svg/strikethrough.svg">icons/svg/strikethrough.svg</file>
+    <file compressed="true" alias="svg/subscript.svg">icons/svg/subscript.svg</file>
+    <file compressed="true" alias="svg/superscript.svg">icons/svg/superscript.svg</file>
+    <file compressed="true" alias="svg/sync.svg">icons/svg/sync.svg</file>
+    <file compressed="true" alias="svg/table.svg">icons/svg/table.svg</file>
+    <file compressed="true" alias="svg/tag.svg">icons/svg/tag.svg</file>
+    <file compressed="true" alias="svg/text-color.svg">icons/svg/text-color.svg</file>
+    <file compressed="true" alias="svg/underline.svg">icons/svg/underline.svg</file>
+    <file compressed="true" alias="svg/undo.svg">icons/svg/undo.svg</file>
+    <file compressed="true" alias="svg-accent/align-left.svg">icons/svg-accent/align-left.svg</file>
+    <file compressed="true" alias="svg-accent/all-notes.svg">icons/svg-accent/all-notes.svg</file>
+    <file compressed="true" alias="svg-accent/blockquote.svg">icons/svg-accent/blockquote.svg</file>
+    <file compressed="true" alias="svg-accent/bold.svg">icons/svg-accent/bold.svg</file>
+    <file compressed="true" alias="svg-accent/calendar.svg">icons/svg-accent/calendar.svg</file>
+    <file compressed="true" alias="svg-accent/chevron-down.svg">icons/svg-accent/chevron-down.svg</file>
+    <file compressed="true" alias="svg-accent/chevron-left.svg">icons/svg-accent/chevron-left.svg</file>
+    <file compressed="true" alias="svg-accent/chevron-right.svg">icons/svg-accent/chevron-right.svg</file>
+    <file compressed="true" alias="svg-accent/close.svg">icons/svg-accent/close.svg</file>
+    <file compressed="true" alias="svg-accent/code-block.svg">icons/svg-accent/code-block.svg</file>
+    <file compressed="true" alias="svg-accent/code.svg">icons/svg-accent/code.svg</file>
+    <file compressed="true" alias="svg-accent/collapse-all.svg">icons/svg-accent/collapse-all.svg</file>
+    <file compressed="true" alias="svg-accent/command.svg">icons/svg-accent/command.svg</file>
+    <file compressed="true" alias="svg-accent/divider.svg">icons/svg-accent/divider.svg</file>
+    <file compressed="true" alias="svg-accent/eye.svg">icons/svg-accent/eye.svg</file>
+    <file compressed="true" alias="svg-accent/folder-open.svg">icons/svg-accent/folder-open.svg</file>
+    <file compressed="true" alias="svg-accent/folder.svg">icons/svg-accent/folder.svg</file>
+    <file compressed="true" alias="svg-accent/frame.svg">icons/svg-accent/frame.svg</file>
+    <file compressed="true" alias="svg-accent/fullscreen.svg">icons/svg-accent/fullscreen.svg</file>
+    <file compressed="true" alias="svg-accent/heading.svg">icons/svg-accent/heading.svg</file>
+    <file compressed="true" alias="svg-accent/highlighter.svg">icons/svg-accent/highlighter.svg</file>
+    <file compressed="true" alias="svg-accent/history.svg">icons/svg-accent/history.svg</file>
+    <file compressed="true" alias="svg-accent/indent.svg">icons/svg-accent/indent.svg</file>
+    <file compressed="true" alias="svg-accent/info.svg">icons/svg-accent/info.svg</file>
+    <file compressed="true" alias="svg-accent/italic.svg">icons/svg-accent/italic.svg</file>
+    <file compressed="true" alias="svg-accent/link.svg">icons/svg-accent/link.svg</file>
+    <file compressed="true" alias="svg-accent/list-bullet.svg">icons/svg-accent/list-bullet.svg</file>
+    <file compressed="true" alias="svg-accent/list-ordered.svg">icons/svg-accent/list-ordered.svg</file>
+    <file compressed="true" alias="svg-accent/list-task.svg">icons/svg-accent/list-task.svg</file>
+    <file compressed="true" alias="svg-accent/maximize.svg">icons/svg-accent/maximize.svg</file>
+    <file compressed="true" alias="svg-accent/minimize.svg">icons/svg-accent/minimize.svg</file>
+    <file compressed="true" alias="svg-accent/outdent.svg">icons/svg-accent/outdent.svg</file>
+    <file compressed="true" alias="svg-accent/outline-list.svg">icons/svg-accent/outline-list.svg</file>
+    <file compressed="true" alias="svg-accent/pin.svg">icons/svg-accent/pin.svg</file>
+    <file compressed="true" alias="svg-accent/plus.svg">icons/svg-accent/plus.svg</file>
+    <file compressed="true" alias="svg-accent/redo.svg">icons/svg-accent/redo.svg</file>
+    <file compressed="true" alias="svg-accent/search.svg">icons/svg-accent/search.svg</file>
+    <file compressed="true" alias="svg-accent/settings.svg">icons/svg-accent/settings.svg</file>
+    <file compressed="true" alias="svg-accent/sort-left.svg">icons/svg-accent/sort-left.svg</file>
+    <file compressed="true" alias="svg-accent/sort-right.svg">icons/svg-accent/sort-right.svg</file>
+    <file compressed="true" alias="svg-accent/star.svg">icons/svg-accent/star.svg</file>
+    <file compressed="true" alias="svg-accent/strikethrough.svg">icons/svg-accent/strikethrough.svg</file>
+    <file compressed="true" alias="svg-accent/subscript.svg">icons/svg-accent/subscript.svg</file>
+    <file compressed="true" alias="svg-accent/superscript.svg">icons/svg-accent/superscript.svg</file>
+    <file compressed="true" alias="svg-accent/sync.svg">icons/svg-accent/sync.svg</file>
+    <file compressed="true" alias="svg-accent/table.svg">icons/svg-accent/table.svg</file>
+    <file compressed="true" alias="svg-accent/tag.svg">icons/svg-accent/tag.svg</file>
+    <file compressed="true" alias="svg-accent/text-color.svg">icons/svg-accent/text-color.svg</file>
+    <file compressed="true" alias="svg-accent/underline.svg">icons/svg-accent/underline.svg</file>
+    <file compressed="true" alias="svg-accent/undo.svg">icons/svg-accent/undo.svg</file>
+    <file compressed="true" alias="sprite.svg">icons/sprite.svg</file>
+  </gresource>
+</gresources>

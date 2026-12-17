@@ -1,0 +1,106 @@
+//! Aletheia's binary entry point.
+//!
+//! This file should stay thin: initialization order and where each piece
+//! of state lives, nothing else. All actual behaviour lives in the
+//! library crates (`aletheia-ui` above all). If you find yourself adding
+//! real logic here beyond "call the right thing in the right order",
+//! that's usually a sign it belongs in `aletheia-ui` instead.
+//!
+//! ## Initialization order (do not reorder without understanding why)
+//! 1. `env_logger::init()` — so anything below that logs (storage
+//!    errors, migration progress) actually goes somewhere.
+//! 2. Build the `gtk::Application`. Nothing GTK-related may happen before
+//!    this (`gtk::init()` is called implicitly by `Application::new`
+//!    internally, as of gtk4-rs; constructing any `gtk::Widget` earlier
+//!    would panic).
+//! 3. Inside `connect_startup` (fires once, before the first
+//!    `connect_activate`): register the icon GResource bundle, then load
+//!    the CSS theme. CSS loading needs a `gdk::Display`, which needs a
+//!    running application/main loop context — `connect_startup` is the
+//!    documented place for exactly this ("one-time setup that needs the
+//!    display"), not before `app.run()`.
+//! 4. Inside `connect_activate` (fires once per "launch", practically
+//!    once for this app since it doesn't support multiple windows yet):
+//!    open the database, load the workspace, build `AppState`, build and
+//!    present the window. If activate fires again (e.g. a second
+//!    `aletheia` invocation handed off to the already-running instance by
+//!    GApplication's single-instance behaviour) we currently just build a
+//!    second window onto the same `AppState` — see `HANDOFF.md`'s open
+//!    questions for whether that's actually the desired behaviour or
+//!    whether we should `present()` the existing window instead.
+
+const APP_ID: &str = "org.aletheia.Aletheia";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn main() -> glib::ExitCode {
+    env_logger::init();
+    log::info!("starting Aletheia v{VERSION}");
+
+    let app = gtk::Application::builder().application_id(APP_ID).build();
+
+    app.connect_startup(|_app| {
+        aletheia_icons::register();
+        aletheia_ui::style::load();
+    });
+
+    app.connect_activate(|app| {
+        let state = match open_workspace() {
+            Ok(state) => state,
+            Err(e) => {
+                log::error!("failed to open workspace database: {e}");
+                show_fatal_error_dialog(app, &e.to_string());
+                return;
+            }
+        };
+
+        aletheia_ui::actions::install(app, &state);
+
+        let version_label = format!("v{VERSION}");
+        let window = aletheia_ui::AppWindow::new(app, state, &version_label);
+        window.window.present();
+    });
+
+    app.run()
+}
+
+/// Opens (creating on first run) the SQLite database under the per-user
+/// data directory and loads it into an in-memory `aletheia_core::Workspace`,
+/// wrapped as `aletheia_ui::SharedState`.
+fn open_workspace() -> anyhow::Result<aletheia_ui::SharedState> {
+    let data_dir = app_data_dir()?;
+    std::fs::create_dir_all(&data_dir)?;
+    let db_path = data_dir.join("aletheia.db");
+    log::info!("opening database at {}", db_path.display());
+
+    let store = aletheia_storage::Store::open(&db_path)?;
+    let workspace = store.load_workspace()?;
+    Ok(aletheia_ui::AppState::new(store, workspace))
+}
+
+fn app_data_dir() -> anyhow::Result<std::path::PathBuf> {
+    let base = dirs::data_dir().ok_or_else(|| anyhow::anyhow!("could not determine a per-user data directory for this OS"))?;
+    Ok(base.join("aletheia"))
+}
+
+/// Shown if the database fails to open/migrate — e.g. disk full, a
+/// corrupted file, or (see `aletheia_storage::StorageError::SchemaTooNew`)
+/// the user downgraded the app over a database written by a newer
+/// version. A blocking modal is appropriate here because there is
+/// genuinely nothing useful the app can show otherwise (no workspace to
+/// render a window around).
+fn show_fatal_error_dialog(app: &gtk::Application, message: &str) {
+    use gtk::prelude::*;
+    let dialog = gtk::MessageDialog::new(
+        None::<&gtk::Window>,
+        gtk::DialogFlags::MODAL,
+        gtk::MessageType::Error,
+        gtk::ButtonsType::Close,
+        &format!("Aletheia couldn't open your notes.\n\n{message}"),
+    );
+    let app = app.clone();
+    dialog.connect_response(move |dialog, _| {
+        dialog.close();
+        app.quit();
+    });
+    dialog.present();
+}

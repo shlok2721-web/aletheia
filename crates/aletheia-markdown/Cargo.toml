@@ -1,0 +1,26 @@
+[package]
+name = "aletheia-markdown"
+description = "Hand-written, dependency-light Markdown + limited inline/block HTML parser producing an AST for aletheia-render-gtk. No GUI dependency."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Deliberately minimal: the whole point of this crate is to be fast and
+# small. Do not add a general-purpose regex engine or a full HTML parser
+# here without discussing it first — see ARCHITECTURE.md "Why a hand
+# rolled parser?".
+#
+# NOTE: `unicode-segmentation` is available via [workspace.dependencies]
+# but NOT added here — `inline.rs`'s `CharStream` operates on `char`s
+# (via `char_indices()`), which is correct for everything this parser
+# currently does (delimiter scanning is ASCII-only; non-ASCII text is
+# passed through untouched). Add it back if a feature ever needs real
+# grapheme-cluster awareness (e.g. correctly counting emoji-with-ZWJ as
+# one "character" for some future column-width calculation).
+
+[dev-dependencies]

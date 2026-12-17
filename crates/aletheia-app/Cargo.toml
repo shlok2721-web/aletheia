@@ -1,0 +1,31 @@
+[package]
+name = "aletheia-app"
+description = "Aletheia binary: wires aletheia-core/storage/markdown/render-gtk/ui/icons into a running GTK4 application."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "aletheia"
+path = "src/main.rs"
+
+[dependencies]
+aletheia-core.workspace       = true
+aletheia-storage.workspace    = true
+aletheia-icons.workspace      = true
+aletheia-ui.workspace         = true
+gtk.workspace                 = true
+glib.workspace                = true
+gio.workspace                  = true
+log.workspace                  = true
+env_logger.workspace           = true
+anyhow.workspace                = true
+
+# Binary-only dependency (not shared via [workspace.dependencies] since no
+# other crate needs it): resolves the OS-correct per-user data directory
+# (e.g. ~/.local/share on Linux) for the SQLite database file.
+dirs = "5"

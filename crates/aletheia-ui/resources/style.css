@@ -1,0 +1,304 @@
+/*
+ * Aletheia dark theme.
+ *
+ * This file is the single source of truth for the app's look. It is
+ * loaded once at startup by `crate::style::load()` with
+ * `STYLE_PROVIDER_PRIORITY_APPLICATION`, so it overrides the active GTK
+ * theme's defaults for anything it touches but still inherits sane
+ * defaults (focus rings, scrollbar behaviour, etc.) for anything it
+ * doesn't.
+ *
+ * Color values here are picked to match the reference screenshot
+ * (HelixNotes) as closely as possible by eye: near-black panels with
+ * slightly-stepped tones to separate the icon rail / sidebar / note list /
+ * editor from each other, a warm orange accent for selection and active
+ * icon states, and a monospace-adjacent look for inline code.
+ *
+ * `aletheia-render-gtk/src/theme.rs` has the equivalent colors for text
+ * *inside* a rendered note buffer (headings, code spans, links, ...) —
+ * keep the two in sync by eye when either changes; see HANDOFF.md for the
+ * plan to generate both from one source instead.
+ */
+
+@define-color al_bg            #0b0b0a;
+@define-color al_bg_panel       #121210;
+@define-color al_bg_panel_alt   #18180f;
+@define-color al_bg_raised      #1e1e1a;
+@define-color al_border         #242420;
+@define-color al_border_soft    #1a1a17;
+@define-color al_text           #e9e9e7;
+@define-color al_text_muted     #8a8a86;
+@define-color al_text_faint     #5a5a56;
+@define-color al_accent         #e8744a;
+@define-color al_accent_soft    #4a2f22;
+@define-color al_selection_bg   #241a14;
+@define-color al_danger         #d0564a;
+
+window.al-window {
+  background-color: @al_bg;
+  color: @al_text;
+  font-size: 10.5pt;
+}
+
+/* ---------------------------------------------------------------------
+ * Titlebar: app icon + name, version badge, then the row of icon buttons
+ * and the accent "New Note" button on the right, matching the screenshot.
+ * ------------------------------------------------------------------- */
+.al-titlebar {
+  background-color: @al_bg;
+  border-bottom: 1px solid @al_border;
+  padding: 2px 8px;
+  min-height: 38px;
+}
+
+.al-titlebar-title {
+  font-weight: 600;
+  color: @al_text;
+  font-size: 10.5pt;
+}
+
+.al-version-badge {
+  background-color: @al_bg_raised;
+  color: @al_text_muted;
+  border-radius: 999px;
+  padding: 1px 9px;
+  font-size: 8.5pt;
+}
+
+.al-new-note-button {
+  background-color: @al_accent;
+  color: #1a0f0a;
+  border-radius: 7px;
+  padding: 5px 14px;
+  font-weight: 600;
+}
+.al-new-note-button:hover {
+  background-color: shade(@al_accent, 1.08);
+}
+.al-new-note-button:active {
+  background-color: shade(@al_accent, 0.92);
+}
+
+.al-titlebar-icon-button {
+  background: transparent;
+  border-radius: 6px;
+  padding: 5px;
+  min-width: 16px;
+  min-height: 16px;
+}
+.al-titlebar-icon-button:hover {
+  background-color: @al_bg_raised;
+}
+
+.al-window-control-button {
+  background: transparent;
+  border-radius: 0;
+  padding: 6px 10px;
+}
+.al-window-control-button:hover {
+  background-color: @al_bg_raised;
+}
+.al-window-control-button.al-close:hover {
+  background-color: @al_danger;
+  color: #1a0f0a;
+}
+
+/* ---------------------------------------------------------------------
+ * Far-left icon rail (collapsed sidebar: back arrow, search, "All Notes"
+ * list of notebooks below it).
+ * ------------------------------------------------------------------- */
+.al-icon-rail {
+  background-color: @al_bg;
+  border-right: 1px solid @al_border;
+  padding: 8px 6px;
+}
+
+/* ---------------------------------------------------------------------
+ * Sidebar: notebook tree panel (second column).
+ * ------------------------------------------------------------------- */
+.al-sidebar {
+  background-color: @al_bg;
+  border-right: 1px solid @al_border;
+}
+
+.al-sidebar-section-label {
+  color: @al_text_faint;
+  font-size: 8pt;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  padding: 10px 12px 4px 12px;
+}
+
+.al-notebook-row {
+  padding: 5px 10px;
+  border-radius: 6px;
+  color: @al_text_muted;
+}
+.al-notebook-row:hover {
+  background-color: @al_bg_panel_alt;
+}
+.al-notebook-row.selected {
+  background-color: @al_selection_bg;
+  color: @al_text;
+}
+.al-notebook-row.selected .al-notebook-name {
+  color: @al_accent;
+  font-weight: 600;
+}
+
+.al-notebook-name {
+  color: @al_text;
+}
+
+.al-notebook-count {
+  color: @al_text_faint;
+  font-size: 9pt;
+}
+
+/* ---------------------------------------------------------------------
+ * Note list (middle column): header with view toggles, search, add
+ * button, then the scrollable list of note rows.
+ * ------------------------------------------------------------------- */
+.al-note-list-panel {
+  background-color: @al_bg_panel;
+  border-right: 1px solid @al_border;
+}
+
+.al-note-list-header {
+  padding: 10px 14px 6px 14px;
+  border-bottom: 1px solid @al_border_soft;
+}
+
+.al-note-list-title {
+  font-weight: 600;
+  font-size: 11pt;
+  color: @al_text;
+}
+
+.al-note-row {
+  padding: 10px 14px;
+  border-bottom: 1px solid @al_border_soft;
+}
+.al-note-row:hover {
+  background-color: @al_bg_panel_alt;
+}
+.al-note-row.selected {
+  background-color: @al_selection_bg;
+}
+
+.al-note-row-title {
+  color: @al_text;
+  font-weight: 500;
+}
+.al-note-row.selected .al-note-row-title {
+  color: @al_accent;
+}
+
+.al-note-row-time {
+  color: @al_text_faint;
+  font-size: 8.5pt;
+}
+
+/* ---------------------------------------------------------------------
+ * Editor pane (right column): breadcrumb header, title entry, body
+ * TextView, bottom formatting toolbar.
+ * ------------------------------------------------------------------- */
+.al-editor-pane {
+  background-color: @al_bg;
+}
+
+.al-editor-breadcrumb {
+  color: @al_text_muted;
+  font-size: 9pt;
+}
+.al-editor-breadcrumb .al-crumb-link:hover {
+  color: @al_text;
+}
+
+.al-editor-title-entry {
+  font-size: 19pt;
+  font-weight: 700;
+  color: @al_text;
+  background: transparent;
+  border: none;
+  padding: 4px 0;
+}
+
+.al-view-mode-pill {
+  background-color: @al_bg_raised;
+  color: @al_text_muted;
+  border-radius: 999px;
+  padding: 3px 12px;
+  font-size: 9pt;
+}
+.al-view-mode-pill:hover {
+  color: @al_text;
+}
+
+.al-editor-textview {
+  background: transparent;
+  color: @al_text;
+  caret-color: @al_accent;
+}
+.al-editor-textview text {
+  background: transparent;
+}
+
+.al-editor-toolbar {
+  background-color: @al_bg_panel;
+  border-top: 1px solid @al_border;
+  padding: 4px 10px;
+}
+
+.al-toolbar-button {
+  background: transparent;
+  border-radius: 6px;
+  padding: 6px;
+  min-width: 16px;
+  min-height: 16px;
+}
+.al-toolbar-button:hover {
+  background-color: @al_bg_raised;
+}
+.al-toolbar-button.toggled {
+  background-color: @al_accent_soft;
+}
+
+.al-toolbar-separator {
+  background-color: @al_border;
+  min-width: 1px;
+  margin: 4px 6px;
+}
+
+/* ---------------------------------------------------------------------
+ * Shared small bits.
+ * ------------------------------------------------------------------- */
+.al-search-entry {
+  background-color: @al_bg_raised;
+  border: 1px solid @al_border;
+  border-radius: 7px;
+  color: @al_text;
+  padding: 5px 10px;
+}
+.al-search-entry:focus-within {
+  border-color: @al_accent;
+}
+
+scrollbar {
+  background-color: transparent;
+}
+scrollbar slider {
+  background-color: @al_bg_raised;
+  border-radius: 999px;
+  min-width: 6px;
+  min-height: 6px;
+}
+scrollbar slider:hover {
+  background-color: @al_text_faint;
+}
+
+tooltip {
+  background-color: @al_bg_raised;
+  color: @al_text;
+  border-radius: 6px;
+}

@@ -1,0 +1,24 @@
+[package]
+name = "aletheia-storage"
+description = "SQLite-backed persistence for Aletheia: loads/saves aletheia-core's Workspace, full-text search, migrations."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+aletheia-core.workspace = true
+rusqlite.workspace      = true
+chrono.workspace        = true
+uuid.workspace          = true
+thiserror.workspace     = true
+log.workspace           = true
+# NOTE: not depending on serde_json or r2d2/r2d2_sqlite yet even though
+# both are available workspace-wide — see this crate's lib.rs docs
+# ("Design") for why a single Mutex<Connection> is used instead of a pool,
+# and HANDOFF.md for when picking r2d2 back up would make sense.
+
+[dev-dependencies]

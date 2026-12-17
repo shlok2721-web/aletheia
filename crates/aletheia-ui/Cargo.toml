@@ -1,0 +1,40 @@
+[package]
+name = "aletheia-ui"
+description = "GTK4 widget tree for Aletheia: titlebar, sidebar (notebook tree), note list, editor pane with formatting toolbar, CSS theme."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+aletheia-core.workspace       = true
+aletheia-storage.workspace    = true
+aletheia-icons.workspace      = true
+aletheia-render-gtk.workspace = true
+gtk.workspace                = true
+gdk.workspace                 = true
+gio.workspace                 = true
+glib.workspace                = true
+pango.workspace               = true
+chrono.workspace               = true
+log.workspace                 = true
+
+[dev-dependencies]
+
+# NOTE: `libadwaita` and `sourceview5` are declared in the workspace's
+# [workspace.dependencies] (root Cargo.toml) but deliberately NOT added
+# here yet — nothing in this crate uses them today. They are left defined
+# at the workspace level because both are near-term, planned additions:
+#   - sourceview5::View (a drop-in-ish replacement for gtk::TextView) for
+#     the source editor, to get syntax highlighting of fenced code blocks
+#     and line numbers — see the editor pane TODO in HANDOFF.md.
+#   - libadwaita for adw::ToastOverlay (surfacing "autosave failed"/"note
+#     deleted, undo?" notifications) and possibly adw::Application for
+#     better platform integration.
+# Add them to the list above (`sourceview5.workspace = true`,
+# `libadwaita.workspace = true`) when you actually start that work, rather
+# than carrying an unused dependency (slower builds for no benefit) in the
+# meantime.

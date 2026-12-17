@@ -1,0 +1,20 @@
+[package]
+name = "aletheia-render-gtk"
+description = "Renders aletheia-markdown's AST into a styled GtkTextBuffer (GtkTextTag spans). The bridge between parsing and the GTK4 editor widget."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+aletheia-markdown.workspace = true
+gtk.workspace    = true
+gdk.workspace    = true
+pango.workspace  = true
+glib.workspace   = true
+log.workspace    = true
+
+[dev-dependencies]

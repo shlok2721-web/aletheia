@@ -1,0 +1,23 @@
+[package]
+name = "aletheia-core"
+description = "Core domain model for Aletheia: notes, notebooks, tags, workspace index. No GUI or storage dependencies."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace      = true
+uuid.workspace       = true
+chrono.workspace     = true
+thiserror.workspace  = true
+# NOTE: serde_json is NOT a dependency here on purpose even though it's
+# available workspace-wide — nothing in this crate serializes to JSON
+# today (persistence is `aletheia-storage`'s job, as plain SQL columns,
+# not a JSON blob). Add it back if/when that changes (e.g. an "export
+# workspace as JSON" feature).
+
+[dev-dependencies]

@@ -1,0 +1,80 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/aletheia-core",
+    "crates/aletheia-markdown",
+    "crates/aletheia-storage",
+    "crates/aletheia-icons",
+    "crates/aletheia-render-gtk",
+    "crates/aletheia-ui",
+    "crates/aletheia-app",
+]
+
+[workspace.package]
+version          = "0.1.0"
+edition          = "2021"
+rust-version     = "1.78"
+authors          = ["Aletheia Contributors"]
+license          = "MIT"
+repository       = "https://github.com/REPLACE_ME/aletheia"
+publish          = false
+
+# ---------------------------------------------------------------------------
+# Shared dependency versions. Every crate in the workspace should depend on
+# these via `workspace = true` so that we only ever have ONE copy of each
+# dependency in the build graph (important for gtk4-rs / glib type safety:
+# mixing versions of `glib` across crates causes bizarre runtime panics).
+# ---------------------------------------------------------------------------
+[workspace.dependencies]
+# --- GUI stack (GTK4 via gtk4-rs) ------------------------------------------
+gtk               = { package = "gtk4", version = "0.9", features = ["v4_12"] }
+gio               = { version = "0.20" }
+glib              = { version = "0.20" }
+gdk               = { package = "gdk4", version = "0.9" }
+pango             = { version = "0.20" }
+cairo             = { package = "cairo-rs", version = "0.20" }
+libadwaita        = { version = "0.7", features = ["v1_5"] }
+sourceview5       = { package = "sourceview5", version = "0.9" }
+glib-build-tools  = { version = "0.20" }
+
+# --- data / persistence ------------------------------------------------------
+rusqlite          = { version = "0.31", features = ["bundled", "backup", "functions"] }
+r2d2              = { version = "0.8" }
+r2d2_sqlite       = { version = "0.25" }
+
+# --- misc -------------------------------------------------------------------
+# `cairo-rs`, `once_cell`, `libadwaita`, `sourceview5`, `r2d2`/`r2d2_sqlite`
+# and `unicode-segmentation` are declared here but, as of this writing, not
+# yet pulled in by any crate's own [dependencies] — each has a documented
+# planned use (see the relevant crate's Cargo.toml comment / HANDOFF.md).
+# Declaring them at the workspace level now just pins one version for
+# whenever a crate does start using one, with zero build-time cost until
+# then (cargo only compiles what an actual crate depends on).
+serde             = { version = "1", features = ["derive"] }
+serde_json        = { version = "1" }
+uuid              = { version = "1", features = ["v4", "serde"] }
+chrono            = { version = "0.4", features = ["serde"] }
+thiserror         = { version = "1" }
+anyhow            = { version = "1" }
+once_cell         = { version = "1" }
+log               = { version = "0.4" }
+env_logger        = { version = "0.11" }
+unicode-segmentation = { version = "1" }
+
+# Internal crates (path deps, versioned together as the workspace version)
+aletheia-core        = { path = "crates/aletheia-core" }
+aletheia-markdown    = { path = "crates/aletheia-markdown" }
+aletheia-storage     = { path = "crates/aletheia-storage" }
+aletheia-icons       = { path = "crates/aletheia-icons" }
+aletheia-render-gtk  = { path = "crates/aletheia-render-gtk" }
+aletheia-ui          = { path = "crates/aletheia-ui" }
+
+[profile.release]
+opt-level     = 3
+lto           = "thin"
+codegen-units = 1
+panic         = "unwind"
+strip         = "symbols"
+
+[profile.dev]
+opt-level = 0
