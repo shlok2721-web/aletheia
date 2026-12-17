@@ -123,7 +123,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aletheia_core::{Note, Notebook};
+    use aletheia_core::{Note, Notebook, NotebookKind};
 
     #[test]
     fn roundtrip_note_through_store() {
@@ -140,6 +140,27 @@ mod tests {
         assert_eq!(loaded.title, "My first note");
         assert_eq!(loaded.body, "# Hello\nSome body text.");
         assert_eq!(loaded.notebook_id, Some(notebook.id));
+    }
+
+    #[test]
+    fn folder_kind_and_nesting_roundtrip() {
+        let store = Store::open_in_memory().unwrap();
+        let folder = Notebook::new_folder("Work", None);
+        let child = Notebook::new("Projects", Some(folder.id));
+        store.save_notebook(&folder).unwrap();
+        store.save_notebook(&child).unwrap();
+
+        let mut note = Note::new("n", Some(child.id));
+        note.set_body("x");
+        store.save_note(&note).unwrap();
+
+        let ws = store.load_workspace().unwrap();
+        assert_eq!(ws.notebook(folder.id).unwrap().kind, NotebookKind::Folder);
+        assert_eq!(ws.notebook(child.id).unwrap().kind, NotebookKind::Notebook);
+        assert_eq!(ws.notebook(child.id).unwrap().parent_id, Some(folder.id));
+        // A folder lists its whole subtree; the notebook only its own notes.
+        assert_eq!(ws.display_note_count(folder.id), 1);
+        assert_eq!(ws.note_count(folder.id), 0);
     }
 
     #[test]

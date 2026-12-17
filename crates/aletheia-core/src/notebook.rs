@@ -28,11 +28,48 @@
 use crate::ids::NotebookId;
 use serde::{Deserialize, Serialize};
 
+/// What a sidebar entry *is*.
+///
+/// - [`NotebookKind::Notebook`] — a normal notebook; its note list shows
+///   only the notes filed directly in it.
+/// - [`NotebookKind::Folder`] — a grouping container. It can hold
+///   sub-folders / notebooks (and notes) like any other entry, but selecting
+///   it lists the notes of its **whole subtree**, and it is drawn with a
+///   folder icon so the tree is easy to scan.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NotebookKind {
+    #[default]
+    Notebook,
+    Folder,
+}
+
+impl NotebookKind {
+    /// Value stored in the `notebooks.kind` column.
+    pub fn as_db_str(self) -> &'static str {
+        match self {
+            NotebookKind::Notebook => "notebook",
+            NotebookKind::Folder => "folder",
+        }
+    }
+
+    /// Inverse of [`Self::as_db_str`]; unknown values fall back to
+    /// `Notebook` so a database written by a newer build never hard-fails.
+    pub fn from_db_str(s: &str) -> Self {
+        match s {
+            "folder" => NotebookKind::Folder,
+            _ => NotebookKind::Notebook,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Notebook {
     pub id: NotebookId,
     pub parent_id: Option<NotebookId>,
     pub name: String,
+
+    /// Notebook or folder (see [`NotebookKind`]).
+    pub kind: NotebookKind,
 
     /// Sidebar expand/collapse state. Persisted so the tree looks the same
     /// next launch (the screenshot shows `GS-I`, `NCERT`, `Geography` and
@@ -55,10 +92,22 @@ impl Notebook {
             id: NotebookId::new(),
             parent_id,
             name: name.into(),
+            kind: NotebookKind::Notebook,
             expanded: false,
             sort_order: 0,
             icon: None,
         }
+    }
+
+    /// Same as [`Self::new`] but of kind [`NotebookKind::Folder`].
+    pub fn new_folder(name: impl Into<String>, parent_id: Option<NotebookId>) -> Self {
+        let mut nb = Self::new(name, parent_id);
+        nb.kind = NotebookKind::Folder;
+        nb
+    }
+
+    pub fn is_folder(&self) -> bool {
+        self.kind == NotebookKind::Folder
     }
 
     pub fn is_root(&self) -> bool {

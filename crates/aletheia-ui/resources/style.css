@@ -302,3 +302,58 @@ tooltip {
   color: @al_text;
   border-radius: 6px;
 }
+
+/* ---------------------------------------------------------------------
+ * Resizable panes: the drag handles between sidebar / note list / editor.
+ * (`gtk::Paned` draws them as `paned > separator`.)
+ * ------------------------------------------------------------------- */
+paned > separator {
+  background-color: @al_border;
+  background-image: none;
+  min-width: 1px;
+  min-height: 1px;
+}
+paned > separator.wide {
+  /* wide handle = comfortable grab area, but still drawn as a hairline */
+  min-width: 7px;
+  background-color: transparent;
+  background-image: linear-gradient(to right, transparent 3px, @al_border 3px, @al_border 4px, transparent 4px);
+}
+paned > separator.wide:hover {
+  background-image: linear-gradient(to right, transparent 2px, @al_accent 2px, @al_accent 5px, transparent 5px);
+}
+
+/* `aletheia --editUI`: make the draggable handles obvious. */
+window.al-edit-ui paned > separator.wide {
+  background-image: linear-gradient(to right, transparent 2px, @al_accent_soft 2px, @al_accent 5px, transparent 5px);
+}
+
+/* ---------------------------------------------------------------------
+ * Context menus (right-click a notebook; sidebar "+" menu) and dialogs.
+ * ------------------------------------------------------------------- */
+popover.al-context-menu > contents {
+  background-color: @al_bg_raised;
+  border: 1px solid @al_border;
+  border-radius: 8px;
+  padding: 4px;
+}
+button.al-context-item {
+  background: transparent;
+  color: @al_text;
+  border-radius: 5px;
+  padding: 5px 12px;
+  min-height: 0;
+}
+button.al-context-item:hover {
+  background-color: @al_selection_bg;
+  color: @al_accent;
+}
+
+window.al-dialog {
+  background-color: @al_bg_panel;
+  color: @al_text;
+}
+.al-dialog-title {
+  font-weight: 600;
+  font-size: 11pt;
+}

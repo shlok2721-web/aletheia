@@ -1,16 +1,21 @@
 //! Application-wide `GAction`s and their keyboard accelerators.
 //!
-//! Deliberately minimal for v0.1 — just enough that the app doesn't feel
-//! broken without a menu bar (`Ctrl+Q` to quit, `Ctrl+N` for a new note).
-//! Per-note actions that need to know *which* note (delete, pin, favorite,
-//! move to notebook) aren't wired as `GAction`s yet; they're invoked
-//! directly from the relevant widget's click handler (see
-//! `notelist::NoteList`/`sidebar::NotebookTree`). Converting them to
-//! proper `GAction`s (so they could also be driven from a future
-//! command-palette — note the `Command` icon already sitting unused in
-//! the editor header row) is tracked in HANDOFF.md.
+//! App-level (work regardless of focus, registered here):
+//! - `Ctrl+Q` quit
+//! - `Ctrl++` / `Ctrl+=` / `Ctrl+Numpad+` — bigger text
+//! - `Ctrl+-` / `Ctrl+Numpad-` — smaller text
+//! - `Ctrl+0` — reset text size
+//!
+//! Window-level actions that need the widgets (`win.new-note`,
+//! `win.toggle-sidebar`, `win.toggle-notelist`) are added by
+//! [`crate::app_window::AppWindow::new`], which also binds their
+//! accelerators (`Ctrl+N`, `Ctrl+1`, `Ctrl+2`).
+//!
+//! The zoom level is persisted in `ui.conf` (see [`crate::config`]) every
+//! time it changes, so the app reopens at the size you left it.
 
 use crate::state::SharedState;
+use crate::style;
 use gtk::prelude::*;
 use gtk::{gio, Application};
 
@@ -23,22 +28,52 @@ pub fn install(app: &Application, state: &SharedState) {
     app.add_action(&quit);
     app.set_accels_for_action("app.quit", &["<Ctrl>Q"]);
 
-    let new_note = gio::SimpleAction::new("new-note", None);
+    // Restore the saved text size now that the display exists.
+    style::apply_font_scale(state.ui.borrow().font_scale);
+
+    add_zoom_action(
+        app,
+        state,
+        "zoom-in",
+        &["<Ctrl>plus", "<Ctrl>equal", "<Ctrl>KP_Add"],
+        |ui| ui.zoom_by(1),
+    );
+    add_zoom_action(
+        app,
+        state,
+        "zoom-out",
+        &["<Ctrl>minus", "<Ctrl>KP_Subtract"],
+        |ui| ui.zoom_by(-1),
+    );
+    add_zoom_action(
+        app,
+        state,
+        "zoom-reset",
+        &["<Ctrl>0", "<Ctrl>KP_0"],
+        |ui| ui.reset_zoom(),
+    );
+}
+
+fn add_zoom_action(
+    app: &Application,
+    state: &SharedState,
+    name: &str,
+    accels: &[&str],
+    change: impl Fn(&mut crate::config::UiConfig) + 'static,
+) {
+    let action = gio::SimpleAction::new(name, None);
     {
         let state = state.clone();
-        new_note.connect_activate(move |_, _| {
-            // The actual window-level wiring for "create a note and
-            // select it" lives in `app_window.rs` (it needs references to
-            // the note-list/editor widgets this module doesn't have). This
-            // action exists so `<Ctrl>N` is reserved and documented even
-            // before that wiring is attached; `AppWindow::new` is expected
-            // to additionally connect a window-local handler. See
-            // HANDOFF.md: unifying these into one call site is a good
-            // small follow-up task.
-            let _ = &state;
-            log::debug!("app.new-note activated (global accelerator)");
+        action.connect_activate(move |_, _| {
+            let scale = {
+                let mut ui = state.ui.borrow_mut();
+                change(&mut ui);
+                ui.font_scale
+            };
+            style::apply_font_scale(scale);
+            state.save_ui_config();
         });
     }
-    app.add_action(&new_note);
-    app.set_accels_for_action("app.new-note", &["<Ctrl>N"]);
+    app.add_action(&action);
+    app.set_accels_for_action(&format!("app.{name}"), accels);
 }

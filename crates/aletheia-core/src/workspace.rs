@@ -79,6 +79,16 @@ impl Workspace {
             .filter(move |n| n.notebook_id == notebook_id)
     }
 
+    /// Notes filed in `notebook_id` **or any notebook below it**. Used by
+    /// folder-kind entries, whose note list is the union of their subtree.
+    pub fn notes_in_subtree(&self, notebook_id: NotebookId) -> impl Iterator<Item = &Note> {
+        let mut ids = self.descendant_ids(notebook_id);
+        ids.push(notebook_id);
+        self.notes
+            .values()
+            .filter(move |n| n.notebook_id.map_or(false, |nb| ids.contains(&nb)))
+    }
+
     pub fn notes_with_tag(&self, tag: TagId) -> impl Iterator<Item = &Note> {
         self.notes.values().filter(move |n| n.tags.contains(&tag))
     }
@@ -126,6 +136,20 @@ impl Workspace {
             .collect();
         v.sort_by(|a, b| a.sort_order.cmp(&b.sort_order).then(a.name.cmp(&b.name)));
         v
+    }
+
+    /// Every notebook below `id` (children, grandchildren, ...), not
+    /// including `id` itself.
+    pub fn descendant_ids(&self, id: NotebookId) -> Vec<NotebookId> {
+        let mut out = Vec::new();
+        let mut stack = vec![id];
+        while let Some(cur) = stack.pop() {
+            for child in self.notebooks.values().filter(|n| n.parent_id == Some(cur)) {
+                out.push(child.id);
+                stack.push(child.id);
+            }
+        }
+        out
     }
 
     /// Re-parent a notebook, rejecting the move if it would create a cycle
@@ -210,6 +234,15 @@ impl Workspace {
     /// `Arts 16`, `Politics 21`, ...).
     pub fn note_count(&self, notebook_id: NotebookId) -> usize {
         self.notes_in(Some(notebook_id)).count()
+    }
+
+    /// Counter shown in the sidebar: folders count their whole subtree,
+    /// plain notebooks only their own notes.
+    pub fn display_note_count(&self, notebook_id: NotebookId) -> usize {
+        match self.notebook(notebook_id) {
+            Ok(nb) if nb.is_folder() => self.notes_in_subtree(notebook_id).count(),
+            _ => self.note_count(notebook_id),
+        }
     }
 }
 

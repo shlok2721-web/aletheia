@@ -174,6 +174,10 @@ impl EditorPane {
         this.wire_title_entry(state);
         this.wire_toolbar(state);
 
+        // Make the stack / pill / toolbar agree with the initial mode.
+        let initial_mode = *state.view_mode.borrow();
+        this.apply_view_mode(initial_mode, state);
+
         this
     }
 
@@ -187,7 +191,21 @@ impl EditorPane {
         *self.inner.on_saved.borrow_mut() = Some(Box::new(f));
     }
 
+    /// Open an **existing** note. Existing notes always open in view
+    /// (rendered preview) mode; press the pill in the header to edit.
     pub fn load_note(&self, note_id: NoteId, state: &SharedState) {
+        self.load_note_in_mode(note_id, state, ViewMode::Preview);
+    }
+
+    /// Open a **just-created** note. New notes always open in edit mode,
+    /// with the title selected so you can start typing right away.
+    pub fn load_new_note(&self, note_id: NoteId, state: &SharedState) {
+        self.load_note_in_mode(note_id, state, ViewMode::Source);
+        self.inner.title_entry.grab_focus();
+        self.inner.title_entry.select_region(0, -1);
+    }
+
+    fn load_note_in_mode(&self, note_id: NoteId, state: &SharedState, mode: ViewMode) {
         self.flush_pending_autosave(state);
 
         *self.inner.current_note.borrow_mut() = Some(note_id);
@@ -221,9 +239,9 @@ impl EditorPane {
         };
         self.inner.breadcrumb.set_label(&breadcrumb_text);
 
-        if *state.view_mode.borrow() == ViewMode::Preview {
-            self.inner.preview.render(&note.body);
-        }
+        drop(ws);
+        *state.view_mode.borrow_mut() = mode;
+        self.apply_view_mode(mode, state);
     }
 
     fn wire_view_mode_toggle(&self, state: &SharedState, button: &gtk::Button) {
@@ -246,6 +264,12 @@ impl EditorPane {
             ViewMode::Source => "View Mode",
             ViewMode::Preview => "Edit Mode",
         });
+        // Formatting buttons edit the Markdown source, which isn't visible
+        // (or focused) while previewing.
+        self.inner
+            .toolbar
+            .widget
+            .set_sensitive(mode == ViewMode::Source);
         match mode {
             ViewMode::Source => self.inner.stack.set_visible_child_name("source"),
             ViewMode::Preview => {
@@ -315,8 +339,19 @@ impl EditorPane {
     /// `load_note`/window-close so switching notes or quitting never loses
     /// the last few hundred milliseconds of typing.
     pub fn flush_pending_autosave(&self, state: &SharedState) {
-        if let Some(src) = self.inner.autosave_source.borrow_mut().take() {
-            src.remove();
+        // Only write if an edit is actually pending. Without this check,
+        // merely *opening* notes (which now starts in read-only view mode)
+        // would re-save the previous note and bump its `updated_at`,
+        // constantly reshuffling the note list.
+        let had_pending = match self.inner.autosave_source.borrow_mut().take() {
+            Some(src) => {
+                src.remove();
+                true
+            }
+            None => false,
+        };
+        if !had_pending {
+            return;
         }
         let Some(_note_id) = *self.inner.current_note.borrow() else {
             return;

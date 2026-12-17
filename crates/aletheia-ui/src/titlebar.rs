@@ -21,6 +21,10 @@ use gtk::{Box as GtkBox, Label, Orientation};
 pub struct Titlebar {
     pub widget: GtkBox,
     pub new_note_button: gtk::Button,
+    /// Folder icon: show/hide the notebook sidebar (Ctrl+1).
+    pub toggle_sidebar_button: IconButton,
+    /// Document icon: show/hide the notes list (Ctrl+2).
+    pub toggle_notelist_button: IconButton,
 }
 
 impl Titlebar {
@@ -55,8 +59,16 @@ impl Titlebar {
         // reference screenshot's titlebar: folder/workspace, fullscreen,
         // preview-eye, calendar, sync).
         let icon_row = GtkBox::new(Orientation::Horizontal, 2);
+        let toggle_sidebar_button = IconButton::with_size(IconName::Folder, 15);
+        toggle_sidebar_button.set_css_classes(&["al-titlebar-icon-button"]);
+        toggle_sidebar_button.set_tooltip("Show/hide notebooks (Ctrl+1)");
+        icon_row.append(&toggle_sidebar_button.widget);
+        let toggle_notelist_button = IconButton::with_size(IconName::AllNotes, 15);
+        toggle_notelist_button.set_css_classes(&["al-titlebar-icon-button"]);
+        toggle_notelist_button.set_tooltip("Show/hide notes list (Ctrl+2)");
+        icon_row.append(&toggle_notelist_button.widget);
+
         for icon in [
-            IconName::Folder,
             IconName::Fullscreen,
             IconName::Eye,
             IconName::Calendar,
@@ -93,6 +105,8 @@ impl Titlebar {
         let this = Self {
             widget,
             new_note_button,
+            toggle_sidebar_button,
+            toggle_notelist_button,
         };
         this.wire_window_controls(&minimize, &maximize, &close);
         this

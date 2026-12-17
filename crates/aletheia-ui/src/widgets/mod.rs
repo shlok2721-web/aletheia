@@ -10,7 +10,9 @@
 //! for the most likely first candidate, and HANDOFF.md.
 
 mod icon_button;
+mod prompt;
 mod version_badge;
 
 pub use icon_button::IconButton;
+pub use prompt::{confirm, prompt_text};
 pub use version_badge::version_badge;

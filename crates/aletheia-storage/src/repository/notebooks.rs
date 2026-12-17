@@ -1,5 +1,5 @@
 use crate::error::StorageResult;
-use aletheia_core::{Notebook, NotebookId};
+use aletheia_core::{Notebook, NotebookId, NotebookKind};
 use rusqlite::{params, Connection, Row};
 
 fn row_to_notebook(row: &Row) -> rusqlite::Result<Notebook> {
@@ -13,6 +13,7 @@ fn row_to_notebook(row: &Row) -> rusqlite::Result<Notebook> {
             rusqlite::Error::InvalidColumnType(1, "parent_id".into(), rusqlite::types::Type::Text)
         })?,
         name: row.get("name")?,
+        kind: NotebookKind::from_db_str(&row.get::<_, String>("kind")?),
         expanded: row.get::<_, i64>("expanded")? != 0,
         sort_order: row.get("sort_order")?,
         icon: row.get("icon")?,
@@ -21,18 +22,19 @@ fn row_to_notebook(row: &Row) -> rusqlite::Result<Notebook> {
 
 pub fn load_all(conn: &Connection) -> StorageResult<Vec<Notebook>> {
     let mut stmt =
-        conn.prepare("SELECT id, parent_id, name, expanded, sort_order, icon FROM notebooks")?;
+        conn.prepare("SELECT id, parent_id, name, kind, expanded, sort_order, icon FROM notebooks")?;
     let rows = stmt.query_map([], row_to_notebook)?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
 pub fn upsert(conn: &Connection, notebook: &Notebook) -> StorageResult<()> {
     conn.execute(
-        "INSERT INTO notebooks (id, parent_id, name, expanded, sort_order, icon)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        "INSERT INTO notebooks (id, parent_id, name, kind, expanded, sort_order, icon)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
          ON CONFLICT(id) DO UPDATE SET
             parent_id  = excluded.parent_id,
             name       = excluded.name,
+            kind       = excluded.kind,
             expanded   = excluded.expanded,
             sort_order = excluded.sort_order,
             icon       = excluded.icon",
@@ -40,6 +42,7 @@ pub fn upsert(conn: &Connection, notebook: &Notebook) -> StorageResult<()> {
             notebook.id.to_string(),
             notebook.parent_id.map(|p| p.to_string()),
             notebook.name,
+            notebook.kind.as_db_str(),
             notebook.expanded as i64,
             notebook.sort_order,
             notebook.icon,

@@ -24,6 +24,7 @@
 //! duration of a single signal handler invocation only; nothing stores a
 //! long-lived borrow across an `await` point or a nested callback.
 
+use crate::config::UiConfig;
 use aletheia_core::{NoteId, NotebookId, Workspace};
 use aletheia_storage::Store;
 use std::cell::RefCell;
@@ -31,11 +32,10 @@ use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ViewMode {
-    /// Raw Markdown source, editable (the default — this is a notes app,
-    /// most time is spent typing, not reading).
+    /// Raw Markdown source, editable. Used for newly created notes.
     Source,
-    /// Rendered preview via `aletheia-render-gtk`, read-only. Toggled by
-    /// the "View Mode" pill in the editor header (see the reference
+    /// Rendered preview via `aletheia-render-gtk`, read-only. The default
+    /// when opening an existing note. Toggled by the "View Mode" pill in the editor header (see the reference
     /// screenshot's top-right "View Mode" button).
     Preview,
 }
@@ -48,6 +48,8 @@ pub struct AppState {
     pub selected_notebook: RefCell<Option<NotebookId>>,
     pub selected_note: RefCell<Option<NoteId>>,
     pub view_mode: RefCell<ViewMode>,
+    /// Persisted layout/zoom settings (see [`crate::config`]).
+    pub ui: RefCell<UiConfig>,
 }
 
 pub type SharedState = Rc<AppState>;
@@ -59,8 +61,16 @@ impl AppState {
             workspace: RefCell::new(workspace),
             selected_notebook: RefCell::new(None),
             selected_note: RefCell::new(None),
-            view_mode: RefCell::new(ViewMode::Source),
+            // Opening an existing note starts in `Preview`; a freshly created
+            // note switches to `Source` explicitly (see `EditorPane::load_note`).
+            view_mode: RefCell::new(ViewMode::Preview),
+            ui: RefCell::new(UiConfig::load()),
         })
+    }
+
+    /// Write the current UI settings (pane widths, zoom, ...) to disk.
+    pub fn save_ui_config(&self) {
+        self.ui.borrow().save();
     }
 
     /// Persist the currently-selected note's body and bump its

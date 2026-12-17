@@ -46,6 +46,6 @@ pub mod workspace;
 pub use error::{CoreError, CoreResult};
 pub use ids::{NoteId, NotebookId, TagId};
 pub use note::Note;
-pub use notebook::Notebook;
+pub use notebook::{Notebook, NotebookKind};
 pub use tag::Tag;
 pub use workspace::Workspace;

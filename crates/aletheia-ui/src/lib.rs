@@ -35,6 +35,7 @@
 
 pub mod actions;
 pub mod app_window;
+pub mod config;
 pub mod editor;
 pub mod notelist;
 pub mod sidebar;

@@ -30,6 +30,8 @@
 //!    whether we should `present()` the existing window instead.
 
 use gtk::prelude::*;
+use std::cell::Cell;
+use std::rc::Rc;
 
 const APP_ID: &str = "org.aletheia.Aletheia";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -40,12 +42,36 @@ fn main() -> glib::ExitCode {
 
     let app = gtk::Application::builder().application_id(APP_ID).build();
 
+    // `--editUI` (alias `--edit-ui`): live-edit the UI. Creates and opens
+    // ~/.config/aletheia/user.css, reloads it on every save, and outlines
+    // the draggable pane handles. See `aletheia_ui::style::enter_edit_ui_mode`.
+    let edit_ui = Rc::new(Cell::new(false));
+    for name in ["editUI", "edit-ui"] {
+        app.add_main_option(
+            name,
+            glib::Char::from(0u8),
+            glib::OptionFlags::NONE,
+            glib::OptionArg::None,
+            "Edit the UI: open and live-reload the user stylesheet (user.css)",
+            None,
+        );
+    }
+    {
+        let edit_ui = edit_ui.clone();
+        app.connect_handle_local_options(move |_, options| {
+            if options.contains("editUI") || options.contains("edit-ui") {
+                edit_ui.set(true);
+            }
+            -1 // continue normal startup
+        });
+    }
+
     app.connect_startup(|_app| {
         aletheia_icons::register();
         aletheia_ui::style::load();
     });
 
-    app.connect_activate(|app| {
+    app.connect_activate(move |app| {
         let state = match open_workspace() {
             Ok(state) => state,
             Err(e) => {
@@ -60,6 +86,9 @@ fn main() -> glib::ExitCode {
         let version_label = format!("v{VERSION}");
         let window = aletheia_ui::AppWindow::new(app, state, &version_label);
         window.window.present();
+        if edit_ui.get() {
+            window.enable_edit_ui();
+        }
     });
 
     app.run()

@@ -9,6 +9,7 @@
 //! that module's doc comment) — worth revisiting together since they'd
 //! likely switch to the model-based approach at the same time.
 
+use crate::config::MIN_NOTELIST_WIDTH;
 use crate::state::SharedState;
 use crate::widgets::IconButton;
 use aletheia_core::{Note, NoteId, NotebookId};
@@ -24,22 +25,31 @@ struct Inner {
     header_title: Label,
     list_box: GtkBox,
     on_select: RefCell<Option<Box<dyn Fn(NoteId)>>>,
+    on_created: RefCell<Option<Box<dyn Fn(NoteId)>>>,
     current_notebook: RefCell<Option<NotebookId>>,
 }
 
 #[derive(Clone)]
 pub struct NoteList {
     inner: Rc<Inner>,
+    /// `<` button at the left of the header; `AppWindow` connects it to
+    /// collapse the whole note-list pane.
+    pub collapse_button: IconButton,
 }
 
 impl NoteList {
     pub fn new(state: &SharedState) -> Self {
         let widget = GtkBox::new(Orientation::Vertical, 0);
         widget.add_css_class("al-note-list-panel");
-        widget.set_width_request(280);
+        // Minimum only: the real width comes from the draggable pane handle
+        // and is persisted in `ui.conf` (see `AppWindow`).
+        widget.set_width_request(MIN_NOTELIST_WIDTH);
 
         let header = GtkBox::new(Orientation::Horizontal, 6);
         header.add_css_class("al-note-list-header");
+        let collapse_btn = IconButton::with_size(IconName::ChevronLeft, 14);
+        collapse_btn.set_tooltip("Collapse notes list (Ctrl+2)");
+        header.append(&collapse_btn.widget);
         let header_title = Label::builder()
             .label("All Notes")
             .halign(Align::Start)
@@ -73,8 +83,10 @@ impl NoteList {
                 header_title,
                 list_box,
                 on_select: RefCell::new(None),
+                on_created: RefCell::new(None),
                 current_notebook: RefCell::new(None),
             }),
+            collapse_button: collapse_btn,
         };
 
         {
@@ -89,7 +101,9 @@ impl NoteList {
                 }
                 let _ = state.store.save_note(&note);
                 this2.rebuild(&state);
-                this2.emit_selected(note.id);
+                // A brand-new note opens straight in edit mode; the window
+                // handles that via `connect_note_created`.
+                this2.emit_created(note.id);
             });
         }
 
@@ -102,6 +116,18 @@ impl NoteList {
 
     pub fn connect_note_selected(&self, f: impl Fn(NoteId) + 'static) {
         *self.inner.on_select.borrow_mut() = Some(Box::new(f));
+    }
+
+    /// Fired when the header's `+` button creates a note (as opposed to
+    /// the user clicking an existing row). New notes open in edit mode.
+    pub fn connect_note_created(&self, f: impl Fn(NoteId) + 'static) {
+        *self.inner.on_created.borrow_mut() = Some(Box::new(f));
+    }
+
+    fn emit_created(&self, id: NoteId) {
+        if let Some(f) = self.inner.on_created.borrow().as_ref() {
+            f(id);
+        }
     }
 
     fn emit_selected(&self, id: NoteId) {
@@ -138,7 +164,11 @@ impl NoteList {
         let ws = state.workspace.borrow();
         let mut notes: Vec<&Note> = match notebook_id {
             None => ws.all_notes().collect(),
-            Some(id) => ws.notes_in(Some(id)).collect(),
+            // Folders list their whole subtree; notebooks only their own notes.
+            Some(id) => match ws.notebook(id) {
+                Ok(nb) if nb.is_folder() => ws.notes_in_subtree(id).collect(),
+                _ => ws.notes_in(Some(id)).collect(),
+            },
         };
         // Pinned first, then most-recently-updated.
         notes.sort_by(|a, b| {
