@@ -86,7 +86,7 @@ impl Workspace {
         ids.push(notebook_id);
         self.notes
             .values()
-            .filter(move |n| n.notebook_id.map_or(false, |nb| ids.contains(&nb)))
+            .filter(move |n| n.notebook_id.is_some_and(|nb| ids.contains(&nb)))
     }
 
     pub fn notes_with_tag(&self, tag: TagId) -> impl Iterator<Item = &Note> {

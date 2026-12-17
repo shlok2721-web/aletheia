@@ -246,9 +246,9 @@ Press `Enter` inside a list and the next bullet appears by itself.
 /// note later never brings the welcome note back.
 fn seed_first_run(store: &Store, workspace: &mut Workspace) {
     let version: i64 = store
-        .with_raw_connection(|c| {
-            Ok(c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?)
-        })
+        .with_raw_connection(
+            |c| Ok(c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?),
+        )
         .unwrap_or(1);
     if version != 0 {
         return;

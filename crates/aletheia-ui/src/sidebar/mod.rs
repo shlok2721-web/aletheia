@@ -71,7 +71,8 @@ impl Sidebar {
         let collapse_all_btn = IconButton::with_size(IconName::CollapseAll, 13);
         collapse_all_btn.set_tooltip("Collapse all");
         let add_btn = IconButton::with_size(IconName::Plus, 13);
-        add_btn.set_tooltip("New top-level notebook or folder (right-click an entry for nested ones)");
+        add_btn
+            .set_tooltip("New top-level notebook or folder (right-click an entry for nested ones)");
         section.append(&collapse_all_btn.widget);
         section.append(&add_btn.widget);
         widget.append(&section);
@@ -187,13 +188,12 @@ impl Sidebar {
             if selected == Some(id) {
                 row.add_css_class("selected");
             }
-            let icon = gtk::Image::from_resource(&IconName::Tag.resource_path(
-                if selected == Some(id) {
+            let icon =
+                gtk::Image::from_resource(&IconName::Tag.resource_path(if selected == Some(id) {
                     IconVariant::Accent
                 } else {
                     IconVariant::Default
-                },
-            ));
+                }));
             icon.set_pixel_size(13);
             row.append(&icon);
             let name = Label::builder()

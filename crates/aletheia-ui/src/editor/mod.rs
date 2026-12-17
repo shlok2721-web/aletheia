@@ -130,7 +130,14 @@ impl EditorPane {
         info_btn.set_tooltip("Note details");
         let full_btn = header_icon(IconName::Fullscreen);
         full_btn.set_tooltip("Toggle fullscreen (F11)");
-        for b in [&search_btn, &tag_btn, &pin_btn, &star_btn, &info_btn, &full_btn] {
+        for b in [
+            &search_btn,
+            &tag_btn,
+            &pin_btn,
+            &star_btn,
+            &info_btn,
+            &full_btn,
+        ] {
             top_row.append(&b.widget);
         }
         header.append(&top_row);
@@ -263,7 +270,14 @@ impl EditorPane {
         this.wire_keys();
         this.wire_preview_links();
         this.wire_toolbar_state();
-        this.wire_header_buttons(&search_btn, &tag_btn, &pin_btn, &star_btn, &info_btn, &full_btn);
+        this.wire_header_buttons(
+            &search_btn,
+            &tag_btn,
+            &pin_btn,
+            &star_btn,
+            &info_btn,
+            &full_btn,
+        );
 
         // Make the stack / pill / toolbar agree with the initial mode.
         let initial_mode = *state.view_mode.borrow();
@@ -645,8 +659,14 @@ impl EditorPane {
             let ws = state.workspace.borrow();
             match ws.note(note_id) {
                 Ok(n) => (
-                    n.created_at.with_timezone(&chrono::Local).format("%b %-d, %Y  %H:%M").to_string(),
-                    n.updated_at.with_timezone(&chrono::Local).format("%b %-d, %Y  %H:%M").to_string(),
+                    n.created_at
+                        .with_timezone(&chrono::Local)
+                        .format("%b %-d, %Y  %H:%M")
+                        .to_string(),
+                    n.updated_at
+                        .with_timezone(&chrono::Local)
+                        .format("%b %-d, %Y  %H:%M")
+                        .to_string(),
                 ),
                 Err(_) => return,
             }
@@ -904,14 +924,14 @@ impl EditorPane {
             return false;
         }
         let cursor = buf.iter_at_mark(&buf.get_insert());
-        let mut line_start = cursor.clone();
+        let mut line_start = cursor;
         line_start.set_line_offset(0);
         let before = buf.text(&line_start, &cursor, false).to_string();
         let Some(prefix) = parse_list_prefix(&before) else {
             return false;
         };
 
-        let mut line_end = cursor.clone();
+        let mut line_end = cursor;
         if !line_end.ends_line() {
             line_end.forward_to_line_end();
         }
@@ -919,8 +939,8 @@ impl EditorPane {
 
         if prefix.content.trim().is_empty() && after.trim().is_empty() {
             // Empty item: end the list by clearing the marker.
-            let mut start = line_start.clone();
-            let mut end = line_end.clone();
+            let mut start = line_start;
+            let mut end = line_end;
             buf.delete(&mut start, &mut end);
             return true;
         }
@@ -1010,9 +1030,9 @@ impl EditorPane {
             .source_buffer
             .connect_notify_local(Some("cursor-position"), move |buf, _| {
                 let cursor = buf.iter_at_mark(&buf.get_insert());
-                let mut start = cursor.clone();
+                let mut start = cursor;
                 start.set_line_offset(0);
-                let mut end = cursor.clone();
+                let mut end = cursor;
                 if !end.ends_line() {
                     end.forward_to_line_end();
                 }
@@ -1029,22 +1049,28 @@ impl EditorPane {
                 let after: String = line.chars().skip(col).collect();
                 let in_underline = before
                     .rfind("<u>")
-                    .map_or(false, |open| before.rfind("</u>").map_or(true, |close| close < open))
+                    .is_some_and(|open| before.rfind("</u>").map_or(true, |close| close < open))
                     && after.contains("</u>");
                 tb.set_active(Action::Underline, in_underline);
                 tb.set_active(Action::Heading, heading_level(&line) > 0);
                 let list = parse_list_prefix(&line);
                 tb.set_active(
                     Action::ListBullet,
-                    list.as_ref()
-                        .map_or(false, |p| p.task.is_none() && !p.marker.chars().next().map_or(false, |c| c.is_ascii_digit())),
+                    list.as_ref().is_some_and(|p| {
+                        p.task.is_none()
+                            && !p.marker.chars().next().is_some_and(|c| c.is_ascii_digit())
+                    }),
                 );
                 tb.set_active(
                     Action::ListOrdered,
-                    list.as_ref()
-                        .map_or(false, |p| p.marker.chars().next().map_or(false, |c| c.is_ascii_digit())),
+                    list.as_ref().is_some_and(|p| {
+                        p.marker.chars().next().is_some_and(|c| c.is_ascii_digit())
+                    }),
                 );
-                tb.set_active(Action::ListTask, list.as_ref().map_or(false, |p| p.task.is_some()));
+                tb.set_active(
+                    Action::ListTask,
+                    list.as_ref().is_some_and(|p| p.task.is_some()),
+                );
                 tb.set_active(Action::Quote, line.trim_start().starts_with('>'));
             });
     }
@@ -1100,9 +1126,9 @@ impl EditorPane {
     fn toggle_line_prefix(&self, prefix: &str) {
         let buf = &self.inner.source_buffer;
         let cursor = buf.iter_at_mark(&buf.get_insert());
-        let mut start = cursor.clone();
+        let mut start = cursor;
         start.set_line_offset(0);
-        let mut end = cursor.clone();
+        let mut end = cursor;
         if !end.ends_line() {
             end.forward_to_line_end();
         }
@@ -1118,8 +1144,8 @@ impl EditorPane {
                     + p.marker.chars().count()
                     + if p.task.is_some() { 4 } else { 0 }
             });
-            let same_kind = existing.as_ref().map_or(false, |p| {
-                let numbered = p.marker.chars().next().map_or(false, |c| c.is_ascii_digit());
+            let same_kind = existing.as_ref().is_some_and(|p| {
+                let numbered = p.marker.chars().next().is_some_and(|c| c.is_ascii_digit());
                 match prefix {
                     "1. " => numbered,
                     "- [ ] " => p.task.is_some(),
@@ -1127,9 +1153,9 @@ impl EditorPane {
                 }
             });
             if let Some(total) = marker_chars {
-                let mut s = start.clone();
+                let mut s = start;
                 s.forward_chars(indent_chars as i32);
-                let mut e = start.clone();
+                let mut e = start;
                 e.forward_chars(total as i32);
                 buf.delete(&mut s, &mut e);
             }
@@ -1140,12 +1166,12 @@ impl EditorPane {
                 buf.insert(&mut at, prefix);
             }
         } else if line.starts_with(prefix) {
-            let mut s = start.clone();
-            let mut e = start.clone();
+            let mut s = start;
+            let mut e = start;
             e.forward_chars(prefix.chars().count() as i32);
             buf.delete(&mut s, &mut e);
         } else {
-            let mut at = start.clone();
+            let mut at = start;
             buf.insert(&mut at, prefix);
         }
         buf.end_user_action();
@@ -1156,9 +1182,9 @@ impl EditorPane {
     fn cycle_heading(&self) {
         let buf = &self.inner.source_buffer;
         let cursor = buf.iter_at_mark(&buf.get_insert());
-        let mut start = cursor.clone();
+        let mut start = cursor;
         start.set_line_offset(0);
-        let mut end = cursor.clone();
+        let mut end = cursor;
         if !end.ends_line() {
             end.forward_to_line_end();
         }
@@ -1166,9 +1192,9 @@ impl EditorPane {
         let level = heading_level(&line);
 
         buf.begin_user_action();
-        let mut s = start.clone();
+        let mut s = start;
         if level > 0 {
-            let mut e = start.clone();
+            let mut e = start;
             e.forward_chars(level as i32 + 1); // the #s and the space
             buf.delete(&mut s, &mut e);
         }
@@ -1187,26 +1213,26 @@ impl EditorPane {
     fn shift_line(&self, indent: bool) {
         let buf = &self.inner.source_buffer;
         let cursor = buf.iter_at_mark(&buf.get_insert());
-        let mut start = cursor.clone();
+        let mut start = cursor;
         start.set_line_offset(0);
-        let mut end = cursor.clone();
+        let mut end = cursor;
         if !end.ends_line() {
             end.forward_to_line_end();
         }
         let line = buf.text(&start, &end, false).to_string();
         let step = match parse_list_prefix(&line) {
-            Some(p) if p.marker.chars().next().map_or(false, |c| c.is_ascii_digit()) => 3,
+            Some(p) if p.marker.chars().next().is_some_and(|c| c.is_ascii_digit()) => 3,
             _ => 2,
         };
         buf.begin_user_action();
         if indent {
-            let mut at = start.clone();
+            let mut at = start;
             buf.insert(&mut at, &" ".repeat(step));
         } else {
             let spaces = line.chars().take_while(|c| *c == ' ').count().min(step);
             if spaces > 0 {
-                let mut s = start.clone();
-                let mut e = start.clone();
+                let mut s = start;
+                let mut e = start;
                 e.forward_chars(spaces as i32);
                 buf.delete(&mut s, &mut e);
             }
@@ -1254,7 +1280,11 @@ impl EditorPane {
         {
             let view = view.clone();
             motion.connect_motion(move |_, x, y| {
-                let name = if href_at(x, y).is_some() { "pointer" } else { "text" };
+                let name = if href_at(x, y).is_some() {
+                    "pointer"
+                } else {
+                    "text"
+                };
                 view.set_cursor_from_name(Some(name));
             });
         }

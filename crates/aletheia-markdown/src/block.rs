@@ -705,12 +705,26 @@ mod tests {
         let Block::List { items, .. } = &blocks[0] else {
             panic!("expected list")
         };
-        assert_eq!(items[0].blocks, vec![Block::Paragraph(vec![crate::ast::Inline::Text("one".into())])]);
+        assert_eq!(
+            items[0].blocks,
+            vec![Block::Paragraph(vec![crate::ast::Inline::Text(
+                "one".into()
+            )])]
+        );
     }
 
     #[test]
     fn empty_and_task_and_nested_items_terminate() {
-        for src in ["- ", "1. ", "- [ ] ", "- [x] done", "- a\n  - b\n    - c", "1. a\n   1. b", "- - - x", "> - quote item"] {
+        for src in [
+            "- ",
+            "1. ",
+            "- [ ] ",
+            "- [x] done",
+            "- a\n  - b\n    - c",
+            "1. a\n   1. b",
+            "- - - x",
+            "> - quote item",
+        ] {
             let _ = parse_blocks(src);
         }
     }

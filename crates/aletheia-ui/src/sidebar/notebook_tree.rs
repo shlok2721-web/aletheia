@@ -26,7 +26,7 @@
 
 use crate::state::SharedState;
 use crate::widgets::{confirm, prompt_text};
-use aletheia_core::{Notebook, NotebookId, NotebookKind, NoteId};
+use aletheia_core::{NoteId, Notebook, NotebookId, NotebookKind};
 use aletheia_icons::{IconName, IconVariant};
 use gtk::prelude::*;
 use gtk::{Align, Box as GtkBox, GestureClick, Label, Orientation};
@@ -238,20 +238,26 @@ impl NotebookTree {
             .map(|n| n.name.clone())
             .unwrap_or_default();
         let this = self.clone();
-        prompt_text(self.parent_window().as_ref(), "Rename", &current, "Rename", move |name| {
-            let updated = {
-                let mut ws = state.workspace.borrow_mut();
-                ws.notebook_mut(id).ok().map(|nb| {
-                    nb.name = name;
-                    nb.clone()
-                })
-            };
-            if let Some(nb) = updated {
-                let _ = state.store.save_notebook(&nb);
-                this.rebuild(&state);
-                this.emit_changed();
-            }
-        });
+        prompt_text(
+            self.parent_window().as_ref(),
+            "Rename",
+            &current,
+            "Rename",
+            move |name| {
+                let updated = {
+                    let mut ws = state.workspace.borrow_mut();
+                    ws.notebook_mut(id).ok().map(|nb| {
+                        nb.name = name;
+                        nb.clone()
+                    })
+                };
+                if let Some(nb) = updated {
+                    let _ = state.store.save_notebook(&nb);
+                    this.rebuild(&state);
+                    this.emit_changed();
+                }
+            },
+        );
     }
 
     /// Deletes the entry and everything nested below it. Notes inside are
@@ -288,7 +294,7 @@ impl NotebookTree {
                     let mut ws = state.workspace.borrow_mut();
                     let orphaned: Vec<NoteId> = ws
                         .all_notes()
-                        .filter(|n| n.notebook_id.map_or(false, |nb| ids.contains(&nb)))
+                        .filter(|n| n.notebook_id.is_some_and(|nb| ids.contains(&nb)))
                         .map(|n| n.id)
                         .collect();
                     for note_id in orphaned {
@@ -307,7 +313,7 @@ impl NotebookTree {
                 let selected_gone = state
                     .selected_notebook
                     .borrow()
-                    .map_or(false, |sel| ids.contains(&sel));
+                    .is_some_and(|sel| ids.contains(&sel));
                 this.rebuild(&state);
                 if selected_gone {
                     this.emit_selected(None);

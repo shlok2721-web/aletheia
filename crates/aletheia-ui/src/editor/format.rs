@@ -20,7 +20,7 @@ impl ListPrefix {
     /// Marker for the *next* line: bullets repeat, numbers increment, task
     /// items start unchecked.
     pub fn next_marker(&self) -> String {
-        let base = if let Some(split) = self.marker.find(|c: char| c == '.' || c == ')') {
+        let base = if let Some(split) = self.marker.find(['.', ')']) {
             match self.marker[..split].parse::<u64>() {
                 Ok(n) => format!("{}{} ", n + 1, &self.marker[split..split + 1]),
                 Err(_) => self.marker.clone(),
@@ -37,10 +37,12 @@ impl ListPrefix {
 }
 
 pub fn parse_list_prefix(line: &str) -> Option<ListPrefix> {
-    let trimmed = line.trim_start_matches(|c: char| c == ' ' || c == '\t');
+    let trimmed = line.trim_start_matches([' ', '\t']);
     let indent = line[..line.len() - trimmed.len()].to_string();
 
-    let bullet = ["- ", "* ", "+ "].into_iter().find(|m| trimmed.starts_with(*m));
+    let bullet = ["- ", "* ", "+ "]
+        .into_iter()
+        .find(|m| trimmed.starts_with(*m));
     let (marker, rest): (String, &str) = if let Some(m) = bullet {
         (m.to_string(), &trimmed[2..])
     } else {
@@ -59,7 +61,10 @@ pub fn parse_list_prefix(line: &str) -> Option<ListPrefix> {
 
     let (task, content) = if let Some(r) = rest.strip_prefix("[ ] ") {
         (Some(false), r)
-    } else if let Some(r) = rest.strip_prefix("[x] ").or_else(|| rest.strip_prefix("[X] ")) {
+    } else if let Some(r) = rest
+        .strip_prefix("[x] ")
+        .or_else(|| rest.strip_prefix("[X] "))
+    {
         (Some(true), r)
     } else {
         (None, rest)

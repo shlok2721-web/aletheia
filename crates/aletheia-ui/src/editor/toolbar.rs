@@ -61,12 +61,20 @@ impl Toolbar {
             buttons.insert(action, btn);
         };
 
-        add(Action::Heading, IconName::Heading, "Heading — click to cycle H1 / H2 / H3 / off");
+        add(
+            Action::Heading,
+            IconName::Heading,
+            "Heading — click to cycle H1 / H2 / H3 / off",
+        );
         separator(&widget);
         add(Action::Bold, IconName::Bold, "Bold (Ctrl+B)");
         add(Action::Italic, IconName::Italic, "Italic (Ctrl+I)");
         add(Action::Underline, IconName::Underline, "Underline (Ctrl+U)");
-        add(Action::Strikethrough, IconName::Strikethrough, "Strikethrough");
+        add(
+            Action::Strikethrough,
+            IconName::Strikethrough,
+            "Strikethrough",
+        );
         add(Action::Highlight, IconName::Highlighter, "Highlight");
         add(Action::Superscript, IconName::Superscript, "Superscript");
         add(Action::Subscript, IconName::Subscript, "Subscript");

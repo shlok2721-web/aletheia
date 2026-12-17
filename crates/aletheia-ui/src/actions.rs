@@ -45,13 +45,9 @@ pub fn install(app: &Application, state: &SharedState) {
         &["<Ctrl>minus", "<Ctrl>KP_Subtract"],
         |ui| ui.zoom_by(-1),
     );
-    add_zoom_action(
-        app,
-        state,
-        "zoom-reset",
-        &["<Ctrl>0", "<Ctrl>KP_0"],
-        |ui| ui.reset_zoom(),
-    );
+    add_zoom_action(app, state, "zoom-reset", &["<Ctrl>0", "<Ctrl>KP_0"], |ui| {
+        ui.reset_zoom()
+    });
 }
 
 fn add_zoom_action(

@@ -17,9 +17,7 @@
 //! `Ctrl+2`); the collapsed state is persisted too, and un-collapsing
 //! restores the last dragged width.
 
-use crate::config::{
-    MAX_NOTELIST_WIDTH, MAX_SIDEBAR_WIDTH, MIN_NOTELIST_WIDTH, MIN_SIDEBAR_WIDTH,
-};
+use crate::config::{MAX_NOTELIST_WIDTH, MAX_SIDEBAR_WIDTH, MIN_NOTELIST_WIDTH, MIN_SIDEBAR_WIDTH};
 use crate::editor::EditorPane;
 use crate::notelist::NoteList;
 use crate::sidebar::Sidebar;
@@ -412,7 +410,9 @@ impl AppWindow {
         // --- read / edit mode, fullscreen -------------------------------------------
         {
             let editor = editor.clone();
-            titlebar.mode_button.connect_clicked(move |_| editor.toggle_mode());
+            titlebar
+                .mode_button
+                .connect_clicked(move |_| editor.toggle_mode());
         }
         {
             let action = gio::SimpleAction::new("toggle-mode", None);
@@ -463,7 +463,9 @@ impl AppWindow {
         };
         {
             let create_note = create_note.clone();
-            titlebar.new_note_button.connect_clicked(move |_| create_note());
+            titlebar
+                .new_note_button
+                .connect_clicked(move |_| create_note());
         }
         {
             let action = gio::SimpleAction::new("new-note", None);

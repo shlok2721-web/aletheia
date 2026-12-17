@@ -10,9 +10,7 @@
 
 use crate::config::MIN_NOTELIST_WIDTH;
 use crate::state::SharedState;
-use crate::widgets::{
-    danger_menu_item, menu_heading, menu_item, menu_separator, IconButton,
-};
+use crate::widgets::{danger_menu_item, menu_heading, menu_item, menu_separator, IconButton};
 use aletheia_core::{Note, NoteId, NotebookId, Workspace};
 use aletheia_icons::{IconName, IconVariant};
 use chrono::{DateTime, Utc};
@@ -208,14 +206,16 @@ impl NoteList {
         {
             let this2 = this.clone();
             let state = state.clone();
-            this.inner.search_entry.connect_search_changed(move |entry| {
-                let text = entry.text().to_string();
-                if *this2.inner.query.borrow() == text {
-                    return;
-                }
-                *this2.inner.query.borrow_mut() = text;
-                this2.rebuild(&state);
-            });
+            this.inner
+                .search_entry
+                .connect_search_changed(move |entry| {
+                    let text = entry.text().to_string();
+                    if *this2.inner.query.borrow() == text {
+                        return;
+                    }
+                    *this2.inner.query.borrow_mut() = text;
+                    this2.rebuild(&state);
+                });
         }
         {
             let this2 = this.clone();
