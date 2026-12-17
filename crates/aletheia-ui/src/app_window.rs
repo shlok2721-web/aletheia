@@ -16,6 +16,13 @@
 //! collapsed (header `<` buttons, the titlebar toggles, `Ctrl+1` /
 //! `Ctrl+2`); the collapsed state is persisted too, and un-collapsing
 //! restores the last dragged width.
+//!
+//! ## Compositor-driven resizes (Wayland tiling)
+//! When a tiling compositor squeezes the window (opened beside another
+//! window), the panes shrink to fit, but the saved widths are left alone and
+//! are re-applied as soon as the window has room again (neighbour closed,
+//! window re-opened on an empty workspace). Only widths the user dragged
+//! with the mouse are ever saved. See `PaneGuard` below.
 
 use crate::config::{MAX_NOTELIST_WIDTH, MAX_SIDEBAR_WIDTH, MIN_NOTELIST_WIDTH, MIN_SIDEBAR_WIDTH};
 use crate::editor::EditorPane;
@@ -94,6 +101,164 @@ fn configure_pane(paned: &gtk::Paned) {
     paned.set_resize_end_child(true);
     paned.set_shrink_start_child(false);
     paned.set_shrink_end_child(false);
+}
+
+/// Keeps one `gtk::Paned` handle at the width the *user* chose, no matter
+/// what the compositor does to the window.
+///
+/// ## The problem
+/// On Wayland tiling compositors the window is resized from the outside
+/// (opened next to another window -> narrow; neighbour closed -> wide
+/// again). When the window gets narrower than `sidebar + note list +
+/// editor minimum`, GTK clamps the Paned's *stored* position to
+/// `max-position`. Because the start child does not resize with the window
+/// (`resize_start_child(false)`), the clamped value is then kept after the
+/// window grows back, so the squeezed width looks permanent. Saving it to
+/// `ui.conf` would make it truly permanent.
+///
+/// ## The approach
+/// * Source of truth is the saved width (`desired`), never the Paned.
+/// * A change of the Paned's allocated width or its min/max position means
+///   the layout moved underneath us (compositor, the other Paned, a collapse
+///   toggle). That is never saved; instead the desired width is re-applied.
+/// * A position change with an *unchanged* layout while a mouse button is
+///   held is a handle drag by the user, and only that is saved (`commit`).
+/// * Re-applying happens from an idle callback, i.e. outside GTK's
+///   size-allocate pass in which the notifications are emitted.
+///
+/// Button state comes from an `EventControllerLegacy` rather than a
+/// `GestureDrag`: the Paned claims the press for its own handle gesture,
+/// which cancels sibling gestures, and a cancelled `GestureDrag` does not
+/// reliably report `drag-end` (the old flag could stay stuck at `true` and
+/// let compositor resizes be saved as user choices).
+struct PaneGuard {
+    paned: gtk::Paned,
+    /// Width the user chose; `None` while the pane is collapsed.
+    desired: Box<dyn Fn() -> Option<i32>>,
+    /// Called with the new width when the user drags the handle.
+    commit: Box<dyn Fn(i32)>,
+    /// A mouse button / touch is currently down inside the Paned.
+    pressed: Cell<bool>,
+    /// We are inside our own `set_position` call; ignore its notifications.
+    restoring: Cell<bool>,
+    /// An idle restore is already scheduled.
+    restore_queued: Cell<bool>,
+    /// `(width, min_position, max_position)` at the previous notification.
+    layout: Cell<(i32, i32, i32)>,
+    /// `(desired, min, max)` of the last restore attempt that did not end at
+    /// the target; stops us retrying forever if GTK clamps differently.
+    tried: Cell<Option<(i32, i32, i32)>>,
+}
+
+impl PaneGuard {
+    fn install(
+        paned: &gtk::Paned,
+        desired: impl Fn() -> Option<i32> + 'static,
+        commit: impl Fn(i32) + 'static,
+    ) {
+        let guard = Rc::new(Self {
+            paned: paned.clone(),
+            desired: Box::new(desired),
+            commit: Box::new(commit),
+            pressed: Cell::new(false),
+            restoring: Cell::new(false),
+            restore_queued: Cell::new(false),
+            layout: Cell::new((-1, -1, -1)),
+            tried: Cell::new(None),
+        });
+
+        // Raw button tracking (see the type docs for why not a gesture).
+        let buttons = gtk::EventControllerLegacy::new();
+        buttons.set_propagation_phase(gtk::PropagationPhase::Capture);
+        {
+            let g = guard.clone();
+            buttons.connect_event(move |_, event| {
+                use gtk::gdk::EventType;
+                match event.event_type() {
+                    EventType::ButtonPress | EventType::TouchBegin => g.pressed.set(true),
+                    EventType::ButtonRelease | EventType::TouchEnd | EventType::TouchCancel => {
+                        g.pressed.set(false)
+                    }
+                    _ => {}
+                }
+                glib::Propagation::Proceed // observe only
+            });
+        }
+        paned.add_controller(buttons);
+
+        let g = guard.clone();
+        paned.connect_position_notify(move |_| g.on_notify());
+        let g = guard.clone();
+        paned.connect_min_position_notify(move |_| g.on_notify());
+        let g = guard.clone();
+        paned.connect_max_position_notify(move |_| g.on_notify());
+
+        // Also re-assert once the widget is actually on screen, so a window
+        // that is first mapped at a squeezed size is corrected as soon as
+        // it can be.
+        let g = guard;
+        paned.connect_map(move |_| g.queue_restore());
+    }
+
+    fn on_notify(self: &Rc<Self>) {
+        if self.restoring.get() {
+            return; // echo of our own set_position
+        }
+        let now = (
+            self.paned.width(),
+            self.paned.min_position(),
+            self.paned.max_position(),
+        );
+        let layout_changed = self.layout.replace(now) != now;
+        if (self.desired)().is_none() {
+            return; // collapsed: the Paned position means nothing
+        }
+        if layout_changed {
+            // Resized from outside. Never the user's drag, and a held
+            // button here would only be a lost release, so forget it.
+            self.pressed.set(false);
+            self.tried.set(None);
+            self.queue_restore();
+        } else if self.pressed.get() {
+            (self.commit)(self.paned.position()); // genuine handle drag
+        } else {
+            self.queue_restore();
+        }
+    }
+
+    fn queue_restore(self: &Rc<Self>) {
+        if self.restore_queued.replace(true) {
+            return;
+        }
+        let g = self.clone();
+        glib::idle_add_local_once(move || {
+            g.restore_queued.set(false);
+            g.restore();
+        });
+    }
+
+    /// Put the handle back on the user's width, as far as the window allows.
+    fn restore(&self) {
+        let Some(want) = (self.desired)() else {
+            return;
+        };
+        let (lo, hi) = (self.paned.min_position(), self.paned.max_position());
+        // Not `i32::clamp`: that panics when lo > hi (tiny window).
+        let target = want.min(hi).max(lo);
+        if self.paned.position() == target {
+            return;
+        }
+        if self.tried.get() == Some((want, lo, hi)) {
+            return; // already tried with these exact limits
+        }
+        self.tried.set(Some((want, lo, hi)));
+        self.restoring.set(true);
+        // Pass the *unclamped* width: GTK stores it, clamps it for the
+        // current allocation, and uses the full value again once the window
+        // has room.
+        self.paned.set_position(want);
+        self.restoring.set(false);
+    }
 }
 
 impl AppWindow {
@@ -180,87 +345,62 @@ impl AppWindow {
             app.set_accels_for_action("app.settings", &["<Ctrl>comma"]);
         }
 
-        // Pane positions only count as a *user* change while the handle is
-        // being dragged. Compositor-driven resizes (tiling next to another
-        // window on Wayland) shrink/grow the Paned and fire position
-        // notifications too; those must not overwrite the saved widths.
-        // After such a resize (max-position changes) the saved width is
-        // re-applied, so the layout snaps back when the window grows again.
-        let drag_outer = Rc::new(Cell::new(false));
-        let drag_inner = Rc::new(Cell::new(false));
-        type Saved = fn(&Layout) -> Option<i32>;
-        let panes: [(gtk::Paned, Rc<Cell<bool>>, Saved); 2] = [
-            (outer.clone(), drag_outer.clone(), |l| {
-                let ui = l.state.ui.borrow();
-                (!ui.sidebar_collapsed).then_some(ui.sidebar_width)
-            }),
-            (inner.clone(), drag_inner.clone(), |l| {
-                let ui = l.state.ui.borrow();
-                (!ui.notelist_collapsed).then_some(ui.notelist_width)
-            }),
-        ];
-        for (paned, flag, saved) in panes {
-            let drag = gtk::GestureDrag::new();
-            drag.set_propagation_phase(gtk::PropagationPhase::Capture);
-            let (p, f) = (paned.clone(), flag.clone());
-            drag.connect_drag_begin(move |_, x, _| {
-                // Only presses on the divider itself (±14px) start a drag.
-                f.set(((x as i32) - p.position()).abs() <= 14);
-            });
-            let f = flag.clone();
-            drag.connect_drag_end(move |_, _, _| f.set(false));
-            paned.add_controller(drag);
-
-            let l = layout.clone();
-            paned.connect_max_position_notify(move |p| {
-                if !flag.get() {
-                    if let Some(w) = saved(&l) {
-                        p.set_position(w);
+        // --- keep each handle at the width the USER chose ---------------------
+        // A tiling compositor (Hyprland, sway, ...) can squeeze this window
+        // narrower than the saved layout. GTK then clamps the Paned's stored
+        // position and would keep the squeezed value after the window grows
+        // again. `PaneGuard` re-asserts the saved width whenever the layout
+        // changes, and only ever saves widths the user dragged themselves.
+        PaneGuard::install(
+            &outer,
+            {
+                let state = state.clone();
+                move || {
+                    let ui = state.ui.borrow();
+                    (!ui.sidebar_collapsed).then_some(ui.sidebar_width)
+                }
+            },
+            {
+                let (state, save) = (state.clone(), layout.save.clone());
+                move |pos| {
+                    let width = pos.clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);
+                    let changed = {
+                        let mut ui = state.ui.borrow_mut();
+                        let changed = ui.sidebar_width != width;
+                        ui.sidebar_width = width;
+                        changed
+                    };
+                    if changed {
+                        save();
                     }
                 }
-            });
-        }
-
-        // Persist drags. While a pane is collapsed its Paned position is
-        // meaningless, so those notifications are ignored.
-        {
-            let (layout, dragging) = (layout.clone(), drag_outer.clone());
-            outer.connect_position_notify(move |paned| {
-                if !dragging.get() || layout.state.ui.borrow().sidebar_collapsed {
-                    return;
+            },
+        );
+        PaneGuard::install(
+            &inner,
+            {
+                let state = state.clone();
+                move || {
+                    let ui = state.ui.borrow();
+                    (!ui.notelist_collapsed).then_some(ui.notelist_width)
                 }
-                let width = paned.position().clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);
-                let changed = {
-                    let mut ui = layout.state.ui.borrow_mut();
-                    let changed = ui.sidebar_width != width;
-                    ui.sidebar_width = width;
-                    changed
-                };
-                if changed {
-                    (layout.save)();
+            },
+            {
+                let (state, save) = (state.clone(), layout.save.clone());
+                move |pos| {
+                    let width = pos.clamp(MIN_NOTELIST_WIDTH, MAX_NOTELIST_WIDTH);
+                    let changed = {
+                        let mut ui = state.ui.borrow_mut();
+                        let changed = ui.notelist_width != width;
+                        ui.notelist_width = width;
+                        changed
+                    };
+                    if changed {
+                        save();
+                    }
                 }
-            });
-        }
-        {
-            let (layout, dragging) = (layout.clone(), drag_inner.clone());
-            inner.connect_position_notify(move |paned| {
-                if !dragging.get() || layout.state.ui.borrow().notelist_collapsed {
-                    return;
-                }
-                let width = paned
-                    .position()
-                    .clamp(MIN_NOTELIST_WIDTH, MAX_NOTELIST_WIDTH);
-                let changed = {
-                    let mut ui = layout.state.ui.borrow_mut();
-                    let changed = ui.notelist_width != width;
-                    ui.notelist_width = width;
-                    changed
-                };
-                if changed {
-                    (layout.save)();
-                }
-            });
-        }
+            },
+        );
 
         // Collapse / expand controls.
         {
