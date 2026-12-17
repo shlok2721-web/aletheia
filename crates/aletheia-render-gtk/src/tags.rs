@@ -17,7 +17,7 @@
 //! not a string literal, at every call site that matters).
 
 use crate::theme::Theme;
-use gtk::prelude::*;
+use glib::translate::IntoGlib;
 use gtk::{TextTag, TextTagTable};
 
 pub mod names {
@@ -51,7 +51,7 @@ pub fn build_tag_table(theme: &Theme) -> TextTagTable {
         add(
             TextTag::builder()
                 .name(&names::heading(level))
-                .weight(pango::Weight::Bold.into())
+                .weight(pango::Weight::Bold.into_glib())
                 .scale(Theme::heading_scale(level))
                 .pixels_above_lines(if level <= 2 { 14 } else { 8 })
                 .pixels_below_lines(6)
@@ -62,7 +62,7 @@ pub fn build_tag_table(theme: &Theme) -> TextTagTable {
 
     add(TextTag::builder()
         .name(names::BOLD)
-        .weight(pango::Weight::Bold.into())
+        .weight(pango::Weight::Bold.into_glib())
         .build());
 
     add(TextTag::builder()
@@ -138,12 +138,12 @@ pub fn build_tag_table(theme: &Theme) -> TextTagTable {
     add(TextTag::builder()
         .name(names::LIST_MARKER)
         .foreground(theme.accent)
-        .weight(pango::Weight::Bold.into())
+        .weight(pango::Weight::Bold.into_glib())
         .build());
 
     add(TextTag::builder()
         .name(names::TABLE_HEADER)
-        .weight(pango::Weight::Bold.into())
+        .weight(pango::Weight::Bold.into_glib())
         .foreground(theme.text_primary)
         .build());
 
