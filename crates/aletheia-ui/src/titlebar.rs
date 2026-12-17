@@ -52,7 +52,7 @@ impl Titlebar {
         let icon_row = GtkBox::new(Orientation::Horizontal, 2);
         for icon in [IconName::Folder, IconName::Fullscreen, IconName::Eye, IconName::Calendar, IconName::Sync] {
             let btn = IconButton::with_size(icon, 15);
-            btn.set_css_classes(["al-titlebar-icon-button"]);
+            btn.set_css_classes(&["al-titlebar-icon-button"]);
             icon_row.append(&btn.widget);
         }
         widget.append(&icon_row);
@@ -69,11 +69,11 @@ impl Titlebar {
         // regardless of the user's desktop environment/theme.
         let controls = GtkBox::new(Orientation::Horizontal, 0);
         let minimize = IconButton::with_size(IconName::Minimize, 12);
-        minimize.set_css_classes(["al-window-control-button"]);
+        minimize.set_css_classes(&["al-window-control-button"]);
         let maximize = IconButton::with_size(IconName::Maximize, 12);
-        maximize.set_css_classes(["al-window-control-button"]);
+        maximize.set_css_classes(&["al-window-control-button"]);
         let close = IconButton::with_size(IconName::Close, 12);
-        close.set_css_classes(["al-window-control-button", "al-close"]);
+        close.set_css_classes(&["al-window-control-button", "al-close"]);
         controls.append(&minimize.widget);
         controls.append(&maximize.widget);
         controls.append(&close.widget);

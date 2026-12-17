@@ -85,7 +85,7 @@ impl EditorPane {
             IconName::Fullscreen,
         ] {
             let btn = IconButton::with_size(icon, 15);
-            btn.set_css_classes(["al-titlebar-icon-button"]);
+            btn.set_css_classes(&["al-titlebar-icon-button"]);
             top_row.append(&btn.widget);
         }
         header.append(&top_row);

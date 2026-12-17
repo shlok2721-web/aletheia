@@ -56,7 +56,7 @@ impl Toolbar {
         let mut buttons = HashMap::new();
         let mut add = |action: Action, icon: IconName, tooltip: &str| {
             let btn = IconButton::with_size(icon, 15);
-            btn.set_css_classes(["al-toolbar-button"]);
+            btn.set_css_classes(&["al-toolbar-button"]);
             btn.set_tooltip(tooltip);
             widget.append(&btn.widget);
             buttons.insert(action, btn);
