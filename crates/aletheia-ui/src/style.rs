@@ -97,7 +97,11 @@ pub fn apply_ui(cfg: &UiConfig) {
 /// Parse `#rrggbb` (already validated by `config::valid_hex`).
 fn rgb(hex: &str) -> [f64; 3] {
     let v = u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap_or(0);
-    [(v >> 16 & 255) as f64, (v >> 8 & 255) as f64, (v & 255) as f64]
+    [
+        (v >> 16 & 255) as f64,
+        (v >> 8 & 255) as f64,
+        (v & 255) as f64,
+    ]
 }
 
 /// `a` blended `t` of the way toward `b`, as `#rrggbb`.
@@ -117,7 +121,13 @@ fn mix(a: &str, b: &str, t: f64) -> String {
 /// the DPI, that cancels out, so Ctrl +/- only moves panel 3.
 pub fn apply_theme(cfg: &UiConfig) {
     const W: &str = "#ffffff";
-    let (a, tb, p1, p2, p3) = (&cfg.accent, &cfg.bg_topbar, &cfg.bg_panel1, &cfg.bg_panel2, &cfg.bg_panel3);
+    let (a, tb, p1, p2, p3) = (
+        &cfg.accent,
+        &cfg.bg_topbar,
+        &cfg.bg_panel1,
+        &cfg.bg_panel2,
+        &cfg.bg_panel3,
+    );
     let body: String = STYLE_CSS
         .lines()
         .filter(|l| !l.starts_with("@define-color"))
@@ -180,12 +190,18 @@ fn scaled_font_rules(css: &str, k: f64) -> String {
 
     let mut out = String::new();
     for block in plain.split('}') {
-        let Some((sel, body)) = block.split_once('{') else { continue };
+        let Some((sel, body)) = block.split_once('{') else {
+            continue;
+        };
         if sel.contains('@') || sel.trim_start().starts_with("window.al-window") {
             continue;
         }
         let size = body.split(';').find_map(|d| {
-            let v = d.trim().strip_prefix("font-size:")?.trim().strip_suffix("pt")?;
+            let v = d
+                .trim()
+                .strip_prefix("font-size:")?
+                .trim()
+                .strip_suffix("pt")?;
             v.trim().parse::<f64>().ok()
         });
         let Some(size) = size else { continue };
@@ -195,7 +211,11 @@ fn scaled_font_rules(css: &str, k: f64) -> String {
             .filter(|s| !s.is_empty())
             .flat_map(|s| [format!(".al-ui {s}"), format!("{s}.al-ui")])
             .collect();
-        out.push_str(&format!("{} {{ font-size: {:.2}pt; }}\n", sels.join(", "), size * k));
+        out.push_str(&format!(
+            "{} {{ font-size: {:.2}pt; }}\n",
+            sels.join(", "),
+            size * k
+        ));
     }
     out
 }

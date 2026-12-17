@@ -97,7 +97,7 @@ fn sanitize_fts_query(input: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+
     use crate::Store;
     use aletheia_core::Note;
 

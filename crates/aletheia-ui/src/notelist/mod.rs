@@ -454,7 +454,11 @@ impl NoteList {
         top.append(&time);
         row.append(&top);
 
-        let preview = if compact { String::new() } else { note.preview(90) };
+        let preview = if compact {
+            String::new()
+        } else {
+            note.preview(90)
+        };
         if !preview.is_empty() {
             let p = Label::builder()
                 .label(preview)

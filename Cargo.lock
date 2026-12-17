@@ -70,6 +70,7 @@ version = "0.1.0"
 dependencies = [
  "aletheia-markdown",
  "gdk4",
+ "gio",
  "glib",
  "gtk4",
  "log",

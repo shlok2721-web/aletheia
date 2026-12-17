@@ -63,7 +63,12 @@ impl Theme {
         let mut t = Self::dark();
         if let Ok(c) = gdk::RGBA::parse(accent) {
             let tint = |v: f32| ((v + (1.0 - v) * 0.3) * 255.0).round() as u8;
-            t.link = format!("#{:02x}{:02x}{:02x}", tint(c.red()), tint(c.green()), tint(c.blue()));
+            t.link = format!(
+                "#{:02x}{:02x}{:02x}",
+                tint(c.red()),
+                tint(c.green()),
+                tint(c.blue())
+            );
             t.accent = accent.to_string();
         }
         t

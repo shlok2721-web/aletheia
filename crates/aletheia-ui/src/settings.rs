@@ -66,9 +66,23 @@ pub fn open(parent: &gtk::Window, state: &SharedState, on_list_change: Rc<dyn Fn
 
     for (row, (label, field)) in FIELDS.iter().enumerate() {
         let row = row as i32;
-        grid.attach(&gtk::Label::builder().label(*label).halign(gtk::Align::Start).hexpand(true).build(), 0, row, 1, 1);
+        grid.attach(
+            &gtk::Label::builder()
+                .label(*label)
+                .halign(gtk::Align::Start)
+                .hexpand(true)
+                .build(),
+            0,
+            row,
+            1,
+            1,
+        );
         let current = field(&mut state.ui.borrow_mut()).clone();
-        let entry = gtk::Entry::builder().text(&current).max_length(7).width_chars(8).build();
+        let entry = gtk::Entry::builder()
+            .text(&current)
+            .max_length(7)
+            .width_chars(8)
+            .build();
         let button = gtk::ColorDialogButton::new(Some(gtk::ColorDialog::new()));
         button.set_rgba(&gdk::RGBA::parse(&current).unwrap_or(gdk::RGBA::BLACK));
         grid.attach(&entry, 1, row, 1, 1);
@@ -99,8 +113,22 @@ pub fn open(parent: &gtk::Window, state: &SharedState, on_list_change: Rc<dyn Fn
     }
 
     let mut row = FIELDS.len() as i32;
-    grid.attach(&gtk::Label::builder().label("Interface size").halign(gtk::Align::Start).build(), 0, row, 1, 1);
-    let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, MIN_UI_SCALE, MAX_UI_SCALE, 0.05);
+    grid.attach(
+        &gtk::Label::builder()
+            .label("Interface size")
+            .halign(gtk::Align::Start)
+            .build(),
+        0,
+        row,
+        1,
+        1,
+    );
+    let scale = gtk::Scale::with_range(
+        gtk::Orientation::Horizontal,
+        MIN_UI_SCALE,
+        MAX_UI_SCALE,
+        0.05,
+    );
     scale.set_value(state.ui.borrow().ui_scale);
     scale.set_width_request(160);
     scale.set_draw_value(true);
@@ -115,8 +143,20 @@ pub fn open(parent: &gtk::Window, state: &SharedState, on_list_change: Rc<dyn Fn
     grid.attach(&scale, 1, row, 2, 1);
 
     row += 1;
-    grid.attach(&gtk::Label::builder().label("Compact note list").halign(gtk::Align::Start).build(), 0, row, 1, 1);
-    let sw = gtk::Switch::builder().active(state.ui.borrow().notelist_compact).halign(gtk::Align::End).build();
+    grid.attach(
+        &gtk::Label::builder()
+            .label("Compact note list")
+            .halign(gtk::Align::Start)
+            .build(),
+        0,
+        row,
+        1,
+        1,
+    );
+    let sw = gtk::Switch::builder()
+        .active(state.ui.borrow().notelist_compact)
+        .halign(gtk::Align::End)
+        .build();
     {
         let apply = apply.clone();
         sw.connect_active_notify(move |s| {

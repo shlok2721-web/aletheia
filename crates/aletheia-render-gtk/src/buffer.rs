@@ -22,13 +22,13 @@
 
 use crate::tags::{get, names};
 use aletheia_markdown::{Alignment, Block, Inline, ListItem, ListKind};
-use gtk::prelude::*;
 use gio::prelude::*;
+use gtk::prelude::*;
 use gtk::{TextBuffer, TextIter, TextTag, TextTagTable};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::path::Path;
+use std::rc::Rc;
 
 pub struct MarkdownBuffer {
     buffer: TextBuffer,
@@ -160,7 +160,11 @@ impl MarkdownBuffer {
             Block::HtmlBlock(raw) => {
                 // Defensive fallback for malformed / unsupported HTML.
                 // It remains visible as text rather than being interpreted.
-                self.render_inlines(&aletheia_markdown::inline::parse_inline(raw), iter, ctx_tags);
+                self.render_inlines(
+                    &aletheia_markdown::inline::parse_inline(raw),
+                    iter,
+                    ctx_tags,
+                );
             }
         }
     }
@@ -232,7 +236,11 @@ impl MarkdownBuffer {
             .max(header.len());
 
         for row_idx in 0..=rows.len() {
-            let cells: &[Vec<Inline>] = if row_idx == 0 { header } else { &rows[row_idx - 1] };
+            let cells: &[Vec<Inline>] = if row_idx == 0 {
+                header
+            } else {
+                &rows[row_idx - 1]
+            };
             for col_idx in 0..cols {
                 let empty = Vec::new();
                 let cell = cells.get(col_idx).unwrap_or(&empty);
@@ -240,11 +248,13 @@ impl MarkdownBuffer {
                 label.set_markup(&inlines_to_pango_markup(cell));
                 label.set_wrap(true);
                 label.set_selectable(true);
-                label.set_xalign(match alignment.get(col_idx).copied().unwrap_or(Alignment::None) {
-                    Alignment::Center => 0.5,
-                    Alignment::Right => 1.0,
-                    Alignment::None | Alignment::Left => 0.0,
-                });
+                label.set_xalign(
+                    match alignment.get(col_idx).copied().unwrap_or(Alignment::None) {
+                        Alignment::Center => 0.5,
+                        Alignment::Right => 1.0,
+                        Alignment::None | Alignment::Left => 0.0,
+                    },
+                );
                 label.set_yalign(0.5);
                 label.set_margin_start(9);
                 label.set_margin_end(9);
@@ -276,13 +286,19 @@ impl MarkdownBuffer {
         iter: &mut TextIter,
         ctx_tags: &[TextTag],
     ) {
-        let widths = (0..header.len()).map(|i| {
-            let mut width = plain_text(&header[i]).chars().count();
-            for row in rows {
-                width = width.max(row.get(i).map(|c| plain_text(c).chars().count()).unwrap_or(0));
-            }
-            width.clamp(3, 40)
-        }).collect::<Vec<_>>();
+        let widths = (0..header.len())
+            .map(|i| {
+                let mut width = plain_text(&header[i]).chars().count();
+                for row in rows {
+                    width = width.max(
+                        row.get(i)
+                            .map(|c| plain_text(c).chars().count())
+                            .unwrap_or(0),
+                    );
+                }
+                width.clamp(3, 40)
+            })
+            .collect::<Vec<_>>();
         let header_tag = get(&self.tag_table, names::TABLE_HEADER);
         let mut header_tags = ctx_tags.to_vec();
         header_tags.push(header_tag);
@@ -292,7 +308,11 @@ impl MarkdownBuffer {
         }
         self.insert(iter, "\n", ctx_tags);
         let muted = get(&self.tag_table, names::MUTED);
-        let sep = widths.iter().map(|w| "─".repeat(*w)).collect::<Vec<_>>().join("  ");
+        let sep = widths
+            .iter()
+            .map(|w| "─".repeat(*w))
+            .collect::<Vec<_>>()
+            .join("  ");
         self.insert(iter, &sep, std::slice::from_ref(&muted));
         for row in rows {
             self.insert(iter, "\n", ctx_tags);
@@ -338,7 +358,9 @@ impl MarkdownBuffer {
                 tags.push(link_tag);
                 self.render_inlines(text, iter, &tags);
             }
-            Inline::Image { alt, src, width, .. } => {
+            Inline::Image {
+                alt, src, width, ..
+            } => {
                 self.render_image(alt, src, *width, iter, ctx_tags);
             }
             Inline::LineBreak => {
@@ -357,13 +379,21 @@ impl MarkdownBuffer {
     ) {
         let Some(view) = self.view.borrow().clone() else {
             let muted = get(&self.tag_table, names::MUTED);
-            self.insert(iter, &format!("[image: {}]", if alt.is_empty() { src } else { alt }), &[muted]);
+            self.insert(
+                iter,
+                &format!("[image: {}]", if alt.is_empty() { src } else { alt }),
+                &[muted],
+            );
             return;
         };
 
         let holder = gtk::Box::new(gtk::Orientation::Vertical, 4);
         holder.add_css_class("al-render-image-holder");
-        let loading = gtk::Label::new(Some(if alt.is_empty() { "Loading image…" } else { alt }));
+        let loading = gtk::Label::new(Some(if alt.is_empty() {
+            "Loading image…"
+        } else {
+            alt
+        }));
         loading.add_css_class("al-render-image-placeholder");
         loading.set_halign(gtk::Align::Start);
         holder.append(&loading);
@@ -378,34 +408,36 @@ impl MarkdownBuffer {
         };
         let holder_for_load = holder.clone();
         let loading_for_load = loading.clone();
-        target_file.load_contents_async(None::<&gio::Cancellable>, move |result| {
-            match result {
-                Ok((contents, _etag)) => {
-                    let bytes = glib::Bytes::from_owned(contents.to_vec());
-                    match gdk::Texture::from_bytes(&bytes) {
-                        Ok(texture) => {
-                            let native_width = texture.width().max(1);
-                            let native_height = texture.height().max(1);
-                            let display_width = width.unwrap_or(native_width.min(680) as u32)
-                                .clamp(64, 2400) as i32;
-                            let aspect = native_height as f64 / native_width as f64;
-                            let display_height = ((display_width as f64 * aspect).round() as i32).max(1);
-                            let overlay = build_resizable_picture(
-                                texture,
-                                display_width,
-                                display_height,
-                                alt_text,
-                                src_text,
-                                resize_handler,
-                            );
-                            holder_for_load.remove(&loading_for_load);
-                            holder_for_load.append(&overlay);
-                        }
-                        Err(error) => loading_for_load.set_label(&format!("Image format not supported: {error}")),
+        target_file.load_contents_async(None::<&gio::Cancellable>, move |result| match result {
+            Ok((contents, _etag)) => {
+                let bytes = glib::Bytes::from_owned(contents.to_vec());
+                match gdk::Texture::from_bytes(&bytes) {
+                    Ok(texture) => {
+                        let native_width = texture.width().max(1);
+                        let native_height = texture.height().max(1);
+                        let display_width = width
+                            .unwrap_or(native_width.min(680) as u32)
+                            .clamp(64, 2400) as i32;
+                        let aspect = native_height as f64 / native_width as f64;
+                        let display_height =
+                            ((display_width as f64 * aspect).round() as i32).max(1);
+                        let overlay = build_resizable_picture(
+                            texture,
+                            display_width,
+                            display_height,
+                            alt_text,
+                            src_text,
+                            resize_handler,
+                        );
+                        holder_for_load.remove(&loading_for_load);
+                        holder_for_load.append(&overlay);
+                    }
+                    Err(error) => {
+                        loading_for_load.set_label(&format!("Image format not supported: {error}"))
                     }
                 }
-                Err(error) => loading_for_load.set_label(&format!("Could not load image: {error}")),
             }
+            Err(error) => loading_for_load.set_label(&format!("Could not load image: {error}")),
         });
 
         let anchor = self.buffer.create_child_anchor(iter);
@@ -503,7 +535,11 @@ fn build_resizable_picture(
         let picture = picture.clone();
         drag.connect_drag_begin(move |_, _, _| {
             let requested = picture.width_request();
-            start_width.set(if requested > 0 { requested } else { initial_width });
+            start_width.set(if requested > 0 {
+                requested
+            } else {
+                initial_width
+            });
         });
     }
     {
@@ -534,17 +570,57 @@ fn inlines_to_pango_markup(inlines: &[Inline]) -> String {
     for inline in inlines {
         match inline {
             Inline::Text(text) => out.push_str(&glib::markup_escape_text(text)),
-            Inline::Bold(inner) => { let _ = write!(out, "<b>{}</b>", inlines_to_pango_markup(inner)); }
-            Inline::Italic(inner) => { let _ = write!(out, "<i>{}</i>", inlines_to_pango_markup(inner)); }
-            Inline::Underline(inner) => { let _ = write!(out, "<u>{}</u>", inlines_to_pango_markup(inner)); }
-            Inline::Strikethrough(inner) => { let _ = write!(out, "<s>{}</s>", inlines_to_pango_markup(inner)); }
-            Inline::Highlight(inner) => { let _ = write!(out, "<span background=\"#4a3a20\" foreground=\"#f3dcb8\">{}</span>", inlines_to_pango_markup(inner)); }
-            Inline::Superscript(inner) => { let _ = write!(out, "<span rise=\"6000\" size=\"smaller\">{}</span>", inlines_to_pango_markup(inner)); }
-            Inline::Subscript(inner) => { let _ = write!(out, "<span rise=\"-4000\" size=\"smaller\">{}</span>", inlines_to_pango_markup(inner)); }
-            Inline::Code(code) => { let _ = write!(out, "<tt>{}</tt>", glib::markup_escape_text(code)); }
-            Inline::Link { text, .. } => { let _ = write!(out, "<span foreground=\"#e8a07a\" underline=\"single\">{}</span>", inlines_to_pango_markup(text)); }
-            Inline::Image { alt, .. } => out.push_str(&glib::markup_escape_text(if alt.is_empty() { "image" } else { alt })),
-            Inline::LineBreak => out.push_str("\n"),
+            Inline::Bold(inner) => {
+                let _ = write!(out, "<b>{}</b>", inlines_to_pango_markup(inner));
+            }
+            Inline::Italic(inner) => {
+                let _ = write!(out, "<i>{}</i>", inlines_to_pango_markup(inner));
+            }
+            Inline::Underline(inner) => {
+                let _ = write!(out, "<u>{}</u>", inlines_to_pango_markup(inner));
+            }
+            Inline::Strikethrough(inner) => {
+                let _ = write!(out, "<s>{}</s>", inlines_to_pango_markup(inner));
+            }
+            Inline::Highlight(inner) => {
+                let _ = write!(
+                    out,
+                    "<span background=\"#4a3a20\" foreground=\"#f3dcb8\">{}</span>",
+                    inlines_to_pango_markup(inner)
+                );
+            }
+            Inline::Superscript(inner) => {
+                let _ = write!(
+                    out,
+                    "<span rise=\"6000\" size=\"smaller\">{}</span>",
+                    inlines_to_pango_markup(inner)
+                );
+            }
+            Inline::Subscript(inner) => {
+                let _ = write!(
+                    out,
+                    "<span rise=\"-4000\" size=\"smaller\">{}</span>",
+                    inlines_to_pango_markup(inner)
+                );
+            }
+            Inline::Code(code) => {
+                let _ = write!(out, "<tt>{}</tt>", glib::markup_escape_text(code));
+            }
+            Inline::Link { text, .. } => {
+                let _ = write!(
+                    out,
+                    "<span foreground=\"#e8a07a\" underline=\"single\">{}</span>",
+                    inlines_to_pango_markup(text)
+                );
+            }
+            Inline::Image { alt, .. } => {
+                out.push_str(&glib::markup_escape_text(if alt.is_empty() {
+                    "image"
+                } else {
+                    alt
+                }))
+            }
+            Inline::LineBreak => out.push('\n'),
         }
     }
     out

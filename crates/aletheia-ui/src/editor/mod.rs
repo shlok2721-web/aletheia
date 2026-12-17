@@ -22,8 +22,8 @@ use aletheia_core::{NoteId, TagId};
 use aletheia_icons::IconName;
 use aletheia_render_gtk::{MarkdownBuffer, Theme};
 use format::{heading_level, inside_delimited, parse_list_prefix};
-use gtk::prelude::*;
 use gio::prelude::*;
+use gtk::prelude::*;
 use gtk::{
     Align, Box as GtkBox, Entry, Label, Orientation, ScrolledWindow, Stack, TextBuffer, TextView,
 };
@@ -330,11 +330,13 @@ impl EditorPane {
         // Keep this as a weak reference: the renderer is owned by `Inner`,
         // so capturing `EditorPane` strongly here would form an Rc cycle.
         let resize_editor = Rc::downgrade(&this.inner);
-        this.inner.preview.set_image_resize_handler(move |src, alt, width| {
-            if let Some(inner) = resize_editor.upgrade() {
-                EditorPane { inner }.persist_image_width(&src, &alt, width);
-            }
-        });
+        this.inner
+            .preview
+            .set_image_resize_handler(move |src, alt, width| {
+                if let Some(inner) = resize_editor.upgrade() {
+                    EditorPane { inner }.persist_image_width(&src, &alt, width);
+                }
+            });
 
         this.wire_view_mode_toggle(&view_mode_pill);
         this.wire_autosave(state);
@@ -1113,12 +1115,7 @@ impl EditorPane {
         self.inner.preview_view.add_controller(preview_keys);
     }
 
-    fn wire_note_search(
-        &self,
-        previous: &gtk::Button,
-        next: &gtk::Button,
-        close: &gtk::Button,
-    ) {
+    fn wire_note_search(&self, previous: &gtk::Button, next: &gtk::Button, close: &gtk::Button) {
         {
             let this = self.clone();
             self.inner.find_entry.connect_search_changed(move |_| {
@@ -1235,11 +1232,9 @@ impl EditorPane {
 
         if !query.is_empty() {
             let mut cursor = buffer.start_iter();
-            while let Some((start, end)) = cursor.forward_search(
-                &query,
-                gtk::TextSearchFlags::CASE_INSENSITIVE,
-                None,
-            ) {
+            while let Some((start, end)) =
+                cursor.forward_search(&query, gtk::TextSearchFlags::CASE_INSENSITIVE, None)
+            {
                 matches.push((start.offset(), end.offset()));
                 buffer.apply_tag(&matches_tag, &start, &end);
                 cursor = end;
@@ -1750,7 +1745,6 @@ fn open_link(href: &str) {
     }
 }
 
-
 /// Update the width extension on the matching Markdown or HTML image.
 /// Matching both `src` and `alt` avoids changing another occurrence of the
 /// same asset when a note contains more than one image.
@@ -1759,10 +1753,14 @@ fn update_image_width_in_source(source: &str, src: &str, alt: &str, width: u32) 
         let mut cursor = 0usize;
         let marker = format!("![{alt}](");
         while cursor < source.len() {
-            let Some(offset) = source[cursor..].find(&marker) else { break };
+            let Some(offset) = source[cursor..].find(&marker) else {
+                break;
+            };
             let start = cursor + offset;
             let destination_start = start + marker.len();
-            let Some((destination_end, close)) = markdown_image_destination_end(source, destination_start) else {
+            let Some((destination_end, close)) =
+                markdown_image_destination_end(source, destination_start)
+            else {
                 cursor = destination_start;
                 continue;
             };
@@ -1778,7 +1776,10 @@ fn update_image_width_in_source(source: &str, src: &str, alt: &str, width: u32) 
                     if let Some(end_rel) = suffix.find('}') {
                         let attr = &suffix[1..end_rel];
                         if attr.trim_start().starts_with("width") {
-                            updated.replace_range(after..after + end_rel + 1, &format!("{{width={width}}}"));
+                            updated.replace_range(
+                                after..after + end_rel + 1,
+                                &format!("{{width={width}}}"),
+                            );
                             return Some(updated);
                         }
                     }
@@ -1795,16 +1796,21 @@ fn update_image_width_in_source(source: &str, src: &str, alt: &str, width: u32) 
     let lower = source.to_ascii_lowercase();
     let mut cursor = 0usize;
     while cursor < source.len() {
-        let Some(offset) = lower[cursor..].find("<img") else { break };
+        let Some(offset) = lower[cursor..].find("<img") else {
+            break;
+        };
         let start = cursor + offset;
-        let Some(end_rel) = source[start..].find('>') else { break };
+        let Some(end_rel) = source[start..].find('>') else {
+            break;
+        };
         let end = start + end_rel + 1;
         let tag = &source[start..end];
         if html_attribute_value(tag, "src").as_deref() == Some(src)
             && html_attribute_value(tag, "alt").as_deref().unwrap_or("") == alt
         {
             let mut updated_tag = tag.to_string();
-            if let Some((value_start, value_end, quote)) = html_attribute_value_range(tag, "width") {
+            if let Some((value_start, value_end, quote)) = html_attribute_value_range(tag, "width")
+            {
                 let replacement = if quote == '\0' {
                     width.to_string()
                 } else {
@@ -1839,15 +1845,23 @@ fn markdown_image_destination_end(source: &str, start: usize) -> Option<(usize, 
     while i < bytes.len() {
         match bytes[i] {
             b'\\' if i + 1 < bytes.len() => i += 2,
-            b'(' => { nested += 1; i += 1; }
-            b')' if nested > 0 => { nested -= 1; i += 1; }
+            b'(' => {
+                nested += 1;
+                i += 1;
+            }
+            b')' if nested > 0 => {
+                nested -= 1;
+                i += 1;
+            }
             b')' if nested == 0 => return Some((i, i)),
             b' ' | b'\t' if nested == 0 => break,
             _ => i += 1,
         }
     }
     let destination_end = i;
-    while i < bytes.len() && bytes[i].is_ascii_whitespace() { i += 1; }
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
     if bytes.get(i) == Some(&b'"') {
         i += 1;
         while i < bytes.len() {
@@ -1860,7 +1874,9 @@ fn markdown_image_destination_end(source: &str, start: usize) -> Option<(usize, 
                 i += 1;
             }
         }
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() { i += 1; }
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
     }
     (bytes.get(i) == Some(&b')')).then_some((destination_end, i))
 }
@@ -1875,32 +1891,57 @@ fn html_attribute_value(tag: &str, wanted: &str) -> Option<String> {
 fn html_attribute_value_range(tag: &str, wanted: &str) -> Option<(usize, usize, char)> {
     let bytes = tag.as_bytes();
     let mut i = 1usize;
-    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'-') { i += 1; }
+    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'-') {
+        i += 1;
+    }
     while i < bytes.len() {
-        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b'/') { i += 1; }
-        if i >= bytes.len() || bytes[i] == b'>' { break; }
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b'/') {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] == b'>' {
+            break;
+        }
         let name_start = i;
-        while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_' | b':')) { i += 1; }
-        if name_start == i { i += 1; continue; }
+        while i < bytes.len()
+            && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_' | b':'))
+        {
+            i += 1;
+        }
+        if name_start == i {
+            i += 1;
+            continue;
+        }
         let name = tag[name_start..i].to_ascii_lowercase();
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() { i += 1; }
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
         if i >= bytes.len() || bytes[i] != b'=' {
             continue;
         }
         i += 1;
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() { i += 1; }
-        if i >= bytes.len() { break; }
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
         let (value_start, value_end, quote) = if bytes[i] == b'\'' || bytes[i] == b'\"' {
             let q = bytes[i] as char;
             i += 1;
             let value_start = i;
-            while i < bytes.len() && bytes[i] != q as u8 { i += 1; }
+            while i < bytes.len() && bytes[i] != q as u8 {
+                i += 1;
+            }
             let value_end = i;
-            if i < bytes.len() { i += 1; }
+            if i < bytes.len() {
+                i += 1;
+            }
             (value_start, value_end, q)
         } else {
             let value_start = i;
-            while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' { i += 1; }
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' {
+                i += 1;
+            }
             (value_start, i, '\0')
         };
         if name == wanted {
@@ -1910,7 +1951,6 @@ fn html_attribute_value_range(tag: &str, wanted: &str) -> Option<(usize, usize, 
     None
 }
 
-
 #[cfg(test)]
 mod image_width_tests {
     use super::update_image_width_in_source;
@@ -1918,11 +1958,18 @@ mod image_width_tests {
     #[test]
     fn writes_and_updates_markdown_image_width() {
         assert_eq!(
-            update_image_width_in_source("![chart](chart.png)", "chart.png", "chart", 480).as_deref(),
+            update_image_width_in_source("![chart](chart.png)", "chart.png", "chart", 480)
+                .as_deref(),
             Some("![chart](chart.png){width=480}"),
         );
         assert_eq!(
-            update_image_width_in_source("![chart](chart.png){width=320}", "chart.png", "chart", 560).as_deref(),
+            update_image_width_in_source(
+                "![chart](chart.png){width=320}",
+                "chart.png",
+                "chart",
+                560
+            )
+            .as_deref(),
             Some("![chart](chart.png){width=560}"),
         );
     }
@@ -1930,7 +1977,13 @@ mod image_width_tests {
     #[test]
     fn resizes_markdown_image_destinations_with_parentheses_and_titles() {
         assert_eq!(
-            update_image_width_in_source("![chart](photos/chart(2).png \"Chart\")", "photos/chart(2).png", "chart", 640).as_deref(),
+            update_image_width_in_source(
+                "![chart](photos/chart(2).png \"Chart\")",
+                "photos/chart(2).png",
+                "chart",
+                640
+            )
+            .as_deref(),
             Some("![chart](photos/chart(2).png \"Chart\"){width=640}"),
         );
     }
@@ -1938,11 +1991,23 @@ mod image_width_tests {
     #[test]
     fn writes_and_updates_html_image_width() {
         assert_eq!(
-            update_image_width_in_source("<img src='chart.png' alt='chart'>", "chart.png", "chart", 480).as_deref(),
+            update_image_width_in_source(
+                "<img src='chart.png' alt='chart'>",
+                "chart.png",
+                "chart",
+                480
+            )
+            .as_deref(),
             Some("<img src='chart.png' alt='chart' width=\"480\">"),
         );
         assert_eq!(
-            update_image_width_in_source("<img src=chart.png alt=chart width=320>", "chart.png", "chart", 560).as_deref(),
+            update_image_width_in_source(
+                "<img src=chart.png alt=chart width=320>",
+                "chart.png",
+                "chart",
+                560
+            )
+            .as_deref(),
             Some("<img src=chart.png alt=chart width=560>"),
         );
     }

@@ -29,7 +29,10 @@ pub fn open_file(app: &gtk::Application, file: &gio::File) {
     let cfg = Rc::new(RefCell::new(UiConfig::load()));
     style::apply_ui(&cfg.borrow());
 
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title(format!("{name} — Aletheia"))
@@ -68,8 +71,14 @@ pub fn open_file(app: &gtk::Application, file: &gio::File) {
     source.buffer().set_text(&text);
 
     let stack = gtk::Stack::new();
-    stack.add_named(&gtk::ScrolledWindow::builder().child(&view).build(), Some("view"));
-    stack.add_named(&gtk::ScrolledWindow::builder().child(&source).build(), Some("edit"));
+    stack.add_named(
+        &gtk::ScrolledWindow::builder().child(&view).build(),
+        Some("view"),
+    );
+    stack.add_named(
+        &gtk::ScrolledWindow::builder().child(&source).build(),
+        Some("edit"),
+    );
     let pill = gtk::Label::builder()
         .label("Viewing · Ctrl+E to edit")
         .css_classes(["al-view-mode-pill"])
@@ -104,8 +113,13 @@ pub fn open_file(app: &gtk::Application, file: &gio::File) {
         })
     };
     let set_edit = {
-        let (stack, pill, preview, save, body) =
-            (stack.clone(), pill.clone(), preview.clone(), save.clone(), body.clone());
+        let (stack, pill, preview, save, body) = (
+            stack.clone(),
+            pill.clone(),
+            preview.clone(),
+            save.clone(),
+            body.clone(),
+        );
         Rc::new(move |edit: bool| {
             if edit {
                 stack.set_visible_child_name("edit");
@@ -124,10 +138,12 @@ pub fn open_file(app: &gtk::Application, file: &gio::File) {
     {
         let (view2, preview) = (view.clone(), preview.clone());
         click.connect_released(move |_, _, x, y| {
-            let (bx, by) = view2.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+            let (bx, by) =
+                view2.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
             if let Some(iter) = view2.iter_at_location(bx, by) {
                 if let Some(href) = preview.href_at_iter(&iter) {
-                    let _ = gio::AppInfo::launch_default_for_uri(&href, gio::AppLaunchContext::NONE);
+                    let _ =
+                        gio::AppInfo::launch_default_for_uri(&href, gio::AppLaunchContext::NONE);
                 }
             }
         });
@@ -137,8 +153,13 @@ pub fn open_file(app: &gtk::Application, file: &gio::File) {
     let keys = gtk::EventControllerKey::new();
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     {
-        let (window, stack, set_edit, save, cfg) =
-            (window.clone(), stack.clone(), set_edit.clone(), save.clone(), cfg.clone());
+        let (window, stack, set_edit, save, cfg) = (
+            window.clone(),
+            stack.clone(),
+            set_edit.clone(),
+            save.clone(),
+            cfg.clone(),
+        );
         let has_app_zoom = app.lookup_action("zoom-in").is_some();
         keys.connect_key_pressed(move |_, key, _, mods| {
             use gdk::Key;

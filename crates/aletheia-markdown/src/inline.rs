@@ -443,7 +443,12 @@ fn try_image(
     let (width, after) = parse_image_width(stream, after_link, end);
     flush(out, text_buf);
     let alt = stream.slice(bracket_start, close_bracket).to_string();
-    out.push(Inline::Image { alt, src, title, width });
+    out.push(Inline::Image {
+        alt,
+        src,
+        title,
+        width,
+    });
     *pos = after;
     true
 }
@@ -465,7 +470,9 @@ fn parse_image_width(stream: &CharStream, from: usize, end: usize) -> (Option<u3
         return (None, from);
     }
     let attr = stream.slice(from + 1, close).trim();
-    let value = attr.strip_prefix("width=").or_else(|| attr.strip_prefix("width ="));
+    let value = attr
+        .strip_prefix("width=")
+        .or_else(|| attr.strip_prefix("width ="));
     let width = value
         .and_then(|v| v.trim().trim_end_matches("px").parse::<u32>().ok())
         .filter(|v| (64..=2400).contains(v));
@@ -575,7 +582,12 @@ fn try_html_tag(
             .and_then(|v| v.trim_end_matches("px").parse::<u32>().ok())
             .filter(|v| (64..=2400).contains(v));
         flush(out, text_buf);
-        out.push(Inline::Image { alt, src, title, width });
+        out.push(Inline::Image {
+            alt,
+            src,
+            title,
+            width,
+        });
         *pos = tag_end;
         return true;
     }
@@ -595,7 +607,13 @@ fn try_html_tag(
             let mut inner_pos = tag_end;
             let mut inner_out = Vec::new();
             let mut inner_buf = String::new();
-            parse_run(stream, &mut inner_pos, content_end, &mut inner_out, &mut inner_buf);
+            parse_run(
+                stream,
+                &mut inner_pos,
+                content_end,
+                &mut inner_out,
+                &mut inner_buf,
+            );
             flush(&mut inner_out, &mut inner_buf);
             out.push(Inline::Link {
                 text: merge_adjacent_text(inner_out),
@@ -730,35 +748,68 @@ fn safe_resource_url(value: &str) -> bool {
 /// value. All attributes not explicitly consumed by the parser are ignored.
 fn parse_html_attributes(tag: &str) -> std::collections::HashMap<String, String> {
     let mut attrs = std::collections::HashMap::new();
-    let Some(open_end) = tag.find('<') else { return attrs };
+    let Some(open_end) = tag.find('<') else {
+        return attrs;
+    };
     let mut i = open_end + 1;
-    while i < tag.len() && tag.as_bytes()[i].is_ascii_alphanumeric() { i += 1; }
+    while i < tag.len() && tag.as_bytes()[i].is_ascii_alphanumeric() {
+        i += 1;
+    }
     while i < tag.len() {
-        while i < tag.len() && (tag.as_bytes()[i].is_ascii_whitespace() || tag.as_bytes()[i] == b'/') { i += 1; }
-        if i >= tag.len() || tag.as_bytes()[i] == b'>' { break; }
+        while i < tag.len()
+            && (tag.as_bytes()[i].is_ascii_whitespace() || tag.as_bytes()[i] == b'/')
+        {
+            i += 1;
+        }
+        if i >= tag.len() || tag.as_bytes()[i] == b'>' {
+            break;
+        }
         let start = i;
-        while i < tag.len() && (tag.as_bytes()[i].is_ascii_alphanumeric() || matches!(tag.as_bytes()[i], b'-' | b'_' | b':')) { i += 1; }
-        if start == i { i += 1; continue; }
+        while i < tag.len()
+            && (tag.as_bytes()[i].is_ascii_alphanumeric()
+                || matches!(tag.as_bytes()[i], b'-' | b'_' | b':'))
+        {
+            i += 1;
+        }
+        if start == i {
+            i += 1;
+            continue;
+        }
         let name = tag[start..i].to_ascii_lowercase();
-        while i < tag.len() && tag.as_bytes()[i].is_ascii_whitespace() { i += 1; }
+        while i < tag.len() && tag.as_bytes()[i].is_ascii_whitespace() {
+            i += 1;
+        }
         if i >= tag.len() || tag.as_bytes()[i] != b'=' {
             // Boolean attributes (e.g. `hidden`) have no value.
             continue;
         }
         i += 1;
-        while i < tag.len() && tag.as_bytes()[i].is_ascii_whitespace() { i += 1; }
-        if i >= tag.len() { break; }
+        while i < tag.len() && tag.as_bytes()[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= tag.len() {
+            break;
+        }
         let value = if tag.as_bytes()[i] == b'\'' || tag.as_bytes()[i] == b'"' {
             let quote = tag.as_bytes()[i];
             i += 1;
             let value_start = i;
-            while i < tag.len() && tag.as_bytes()[i] != quote { i += 1; }
+            while i < tag.len() && tag.as_bytes()[i] != quote {
+                i += 1;
+            }
             let value = tag[value_start..i].to_string();
-            if i < tag.len() { i += 1; }
+            if i < tag.len() {
+                i += 1;
+            }
             value
         } else {
             let value_start = i;
-            while i < tag.len() && !tag.as_bytes()[i].is_ascii_whitespace() && tag.as_bytes()[i] != b'>' { i += 1; }
+            while i < tag.len()
+                && !tag.as_bytes()[i].is_ascii_whitespace()
+                && tag.as_bytes()[i] != b'>'
+            {
+                i += 1;
+            }
             tag[value_start..i].trim_end_matches('/').to_string()
         };
         attrs.entry(name).or_insert(value);
@@ -933,8 +984,10 @@ mod tests {
                 title: None,
             }]
         );
-        assert_eq!(parse_inline(r#"<a href="javascript:alert(1)">bad</a>"#),
-            vec![text(r#"<a href="javascript:alert(1)">bad</a>"#)]);
+        assert_eq!(
+            parse_inline(r#"<a href="javascript:alert(1)">bad</a>"#),
+            vec![text(r#"<a href="javascript:alert(1)">bad</a>"#)]
+        );
     }
 
     #[test]
