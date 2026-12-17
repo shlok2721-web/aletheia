@@ -7,9 +7,9 @@ mod notebook_tree;
 
 pub use notebook_tree::NotebookTree;
 
+use crate::config::MIN_SIDEBAR_WIDTH;
 use crate::state::SharedState;
 use crate::widgets::IconButton;
-use crate::config::MIN_SIDEBAR_WIDTH;
 use aletheia_core::{NotebookId, NotebookKind};
 use aletheia_icons::IconName;
 use gtk::prelude::*;
@@ -61,7 +61,8 @@ impl Sidebar {
         let collapse_all_btn = IconButton::with_size(IconName::CollapseAll, 13);
         collapse_all_btn.set_tooltip("Collapse all");
         let add_btn = IconButton::with_size(IconName::Plus, 13);
-        add_btn.set_tooltip("New top-level notebook or folder (right-click an entry for nested ones)");
+        add_btn
+            .set_tooltip("New top-level notebook or folder (right-click an entry for nested ones)");
         section.append(&collapse_all_btn.widget);
         section.append(&add_btn.widget);
         widget.append(&section);

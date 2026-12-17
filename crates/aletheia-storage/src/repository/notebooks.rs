@@ -21,8 +21,8 @@ fn row_to_notebook(row: &Row) -> rusqlite::Result<Notebook> {
 }
 
 pub fn load_all(conn: &Connection) -> StorageResult<Vec<Notebook>> {
-    let mut stmt =
-        conn.prepare("SELECT id, parent_id, name, kind, expanded, sort_order, icon FROM notebooks")?;
+    let mut stmt = conn
+        .prepare("SELECT id, parent_id, name, kind, expanded, sort_order, icon FROM notebooks")?;
     let rows = stmt.query_map([], row_to_notebook)?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
