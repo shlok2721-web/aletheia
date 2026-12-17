@@ -29,6 +29,8 @@
 //!    questions for whether that's actually the desired behaviour or
 //!    whether we should `present()` the existing window instead.
 
+use gtk::prelude::*;
+
 const APP_ID: &str = "org.aletheia.Aletheia";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
