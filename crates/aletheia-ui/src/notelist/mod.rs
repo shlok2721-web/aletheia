@@ -141,11 +141,17 @@ impl NoteList {
             Some(id) => ws.notes_in(Some(id)).collect(),
         };
         // Pinned first, then most-recently-updated.
-        notes.sort_by(|a, b| b.pinned.cmp(&a.pinned).then(b.updated_at.cmp(&a.updated_at)));
+        notes.sort_by(|a, b| {
+            b.pinned
+                .cmp(&a.pinned)
+                .then(b.updated_at.cmp(&a.updated_at))
+        });
 
         let selected = *state.selected_note.borrow();
         for note in notes {
-            self.inner.list_box.append(&self.build_row(note, selected == Some(note.id)));
+            self.inner
+                .list_box
+                .append(&self.build_row(note, selected == Some(note.id)));
         }
     }
 
@@ -158,7 +164,11 @@ impl NoteList {
 
         let top = GtkBox::new(Orientation::Horizontal, 6);
         let title = Label::builder()
-            .label(if note.title.is_empty() { "Untitled" } else { &note.title })
+            .label(if note.title.is_empty() {
+                "Untitled"
+            } else {
+                &note.title
+            })
             .halign(Align::Start)
             .hexpand(true)
             .css_classes(["al-note-row-title"])

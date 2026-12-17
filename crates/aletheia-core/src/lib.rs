@@ -36,8 +36,8 @@
 //! links]]`), undo/redo history (that lives at the editor-buffer level in
 //! `aletheia-render-gtk`, not here).
 
-pub mod ids;
 pub mod error;
+pub mod ids;
 pub mod note;
 pub mod notebook;
 pub mod tag;

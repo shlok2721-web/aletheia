@@ -48,7 +48,10 @@ impl<'a> CharStream<'a> {
     }
 
     fn byte_offset(&self, pos: usize) -> usize {
-        self.idx.get(pos).map(|&(b, _)| b).unwrap_or(self.input.len())
+        self.idx
+            .get(pos)
+            .map(|&(b, _)| b)
+            .unwrap_or(self.input.len())
     }
 
     fn slice(&self, start: usize, end: usize) -> &'a str {
@@ -124,21 +127,55 @@ fn parse_run(
                 }
             }
             '~' => {
-                if !try_run_wrapped(stream, pos, end, out, text_buf, '~', 2, Inline::Strikethrough as fn(Vec<Inline>) -> Inline)
-                    && !try_run_wrapped(stream, pos, end, out, text_buf, '~', 1, Inline::Subscript as fn(Vec<Inline>) -> Inline)
-                {
+                if !try_run_wrapped(
+                    stream,
+                    pos,
+                    end,
+                    out,
+                    text_buf,
+                    '~',
+                    2,
+                    Inline::Strikethrough as fn(Vec<Inline>) -> Inline,
+                ) && !try_run_wrapped(
+                    stream,
+                    pos,
+                    end,
+                    out,
+                    text_buf,
+                    '~',
+                    1,
+                    Inline::Subscript as fn(Vec<Inline>) -> Inline,
+                ) {
                     text_buf.push('~');
                     *pos += 1;
                 }
             }
             '=' => {
-                if !try_run_wrapped(stream, pos, end, out, text_buf, '=', 2, Inline::Highlight as fn(Vec<Inline>) -> Inline) {
+                if !try_run_wrapped(
+                    stream,
+                    pos,
+                    end,
+                    out,
+                    text_buf,
+                    '=',
+                    2,
+                    Inline::Highlight as fn(Vec<Inline>) -> Inline,
+                ) {
                     text_buf.push('=');
                     *pos += 1;
                 }
             }
             '^' => {
-                if !try_run_wrapped(stream, pos, end, out, text_buf, '^', 1, Inline::Superscript as fn(Vec<Inline>) -> Inline) {
+                if !try_run_wrapped(
+                    stream,
+                    pos,
+                    end,
+                    out,
+                    text_buf,
+                    '^',
+                    1,
+                    Inline::Superscript as fn(Vec<Inline>) -> Inline,
+                ) {
                     text_buf.push('^');
                     *pos += 1;
                 }
@@ -189,7 +226,13 @@ fn run_length(stream: &CharStream, pos: usize, end: usize, c: char) -> usize {
 /// Find the next run of exactly `want` copies of `c`, starting the search
 /// at `from` (inclusive), bounded by `end`. Returns the start index of
 /// that run if found.
-fn find_closing_run(stream: &CharStream, from: usize, end: usize, c: char, want: usize) -> Option<usize> {
+fn find_closing_run(
+    stream: &CharStream,
+    from: usize,
+    end: usize,
+    c: char,
+    want: usize,
+) -> Option<usize> {
     let mut i = from;
     while i < end {
         if stream.char_at(i) == Some(c) {
@@ -247,10 +290,20 @@ fn try_emphasis(
             let mut inner_pos = content_start;
             let mut inner_out = Vec::new();
             let mut inner_buf = String::new();
-            parse_run(stream, &mut inner_pos, close_start, &mut inner_out, &mut inner_buf);
+            parse_run(
+                stream,
+                &mut inner_pos,
+                close_start,
+                &mut inner_out,
+                &mut inner_buf,
+            );
             flush(&mut inner_out, &mut inner_buf);
             let inner = merge_adjacent_text(inner_out);
-            out.push(if want == 2 { Inline::Bold(inner) } else { Inline::Italic(inner) });
+            out.push(if want == 2 {
+                Inline::Bold(inner)
+            } else {
+                Inline::Italic(inner)
+            });
             *pos = close_start + want;
             true
         }
@@ -289,7 +342,13 @@ fn try_run_wrapped(
             let mut inner_pos = content_start;
             let mut inner_out = Vec::new();
             let mut inner_buf = String::new();
-            parse_run(stream, &mut inner_pos, close_start, &mut inner_out, &mut inner_buf);
+            parse_run(
+                stream,
+                &mut inner_pos,
+                close_start,
+                &mut inner_out,
+                &mut inner_buf,
+            );
             flush(&mut inner_out, &mut inner_buf);
             out.push(ctor(merge_adjacent_text(inner_out)));
             *pos = close_start + want;
@@ -344,7 +403,13 @@ fn try_link(
     let mut inner_pos = bracket_start;
     let mut inner_out = Vec::new();
     let mut inner_buf = String::new();
-    parse_run(stream, &mut inner_pos, close_bracket, &mut inner_out, &mut inner_buf);
+    parse_run(
+        stream,
+        &mut inner_pos,
+        close_bracket,
+        &mut inner_out,
+        &mut inner_buf,
+    );
     flush(&mut inner_out, &mut inner_buf);
     out.push(Inline::Link {
         text: merge_adjacent_text(inner_out),
@@ -378,7 +443,11 @@ fn try_image(
 
 /// After the closing `]` of a link/image label, expects `(url "title")`
 /// and returns `(url, title, index_after_closing_paren)`.
-fn parse_link_tail(stream: &CharStream, mut i: usize, end: usize) -> Option<(String, Option<String>, usize)> {
+fn parse_link_tail(
+    stream: &CharStream,
+    mut i: usize,
+    end: usize,
+) -> Option<(String, Option<String>, usize)> {
     if stream.char_at(i) != Some('(') {
         return None;
     }
@@ -387,7 +456,10 @@ fn parse_link_tail(stream: &CharStream, mut i: usize, end: usize) -> Option<(Str
     while i < end && !matches!(stream.char_at(i), Some(' ') | Some(')') | None) {
         i += 1;
     }
-    let url = stream.slice(url_start, i).trim_matches(['<', '>']).to_string();
+    let url = stream
+        .slice(url_start, i)
+        .trim_matches(['<', '>'])
+        .to_string();
     // optional whitespace then a quoted title
     while i < end && stream.char_at(i) == Some(' ') {
         i += 1;
@@ -459,7 +531,13 @@ fn try_html_tag(
             let mut inner_pos = tag_end;
             let mut inner_out = Vec::new();
             let mut inner_buf = String::new();
-            parse_run(stream, &mut inner_pos, content_end, &mut inner_out, &mut inner_buf);
+            parse_run(
+                stream,
+                &mut inner_pos,
+                content_end,
+                &mut inner_out,
+                &mut inner_buf,
+            );
             flush(&mut inner_out, &mut inner_buf);
             let inner = merge_adjacent_text(inner_out);
             out.push(match tag {
@@ -486,7 +564,11 @@ fn try_html_tag(
 /// Scans `<tagname ...>` or `</tagname>` or `<tagname .../>` starting at
 /// `start` (which must point at `<`). Returns
 /// `(lowercase_name, is_closing, index_after_the_>, self_closing)`.
-fn scan_tag_name(stream: &CharStream, start: usize, end: usize) -> Option<(String, bool, usize, bool)> {
+fn scan_tag_name(
+    stream: &CharStream,
+    start: usize,
+    end: usize,
+) -> Option<(String, bool, usize, bool)> {
     let mut i = start + 1;
     let is_closing = stream.char_at(i) == Some('/');
     if is_closing {
@@ -531,7 +613,12 @@ fn scan_tag_name(stream: &CharStream, start: usize, end: usize) -> Option<(Strin
     None
 }
 
-fn find_closing_tag(stream: &CharStream, from: usize, end: usize, name: &str) -> Option<(usize, usize)> {
+fn find_closing_tag(
+    stream: &CharStream,
+    from: usize,
+    end: usize,
+    name: &str,
+) -> Option<(usize, usize)> {
     let mut i = from;
     while i < end {
         if stream.char_at(i) == Some('<') {
@@ -575,7 +662,10 @@ mod tests {
     fn nested_emphasis() {
         assert_eq!(
             parse_inline("**bold _and italic_**"),
-            vec![Inline::Bold(vec![text("bold "), Inline::Italic(vec![text("and italic")])])]
+            vec![Inline::Bold(vec![
+                text("bold "),
+                Inline::Italic(vec![text("and italic")])
+            ])]
         );
     }
 
@@ -586,24 +676,42 @@ mod tests {
 
     #[test]
     fn snake_case_is_not_italicised() {
-        assert_eq!(parse_inline("my_variable_name"), vec![text("my_variable_name")]);
+        assert_eq!(
+            parse_inline("my_variable_name"),
+            vec![text("my_variable_name")]
+        );
     }
 
     #[test]
     fn code_span_is_literal_no_nested_parsing() {
-        assert_eq!(parse_inline("`**not bold**`"), vec![Inline::Code("**not bold**".into())]);
+        assert_eq!(
+            parse_inline("`**not bold**`"),
+            vec![Inline::Code("**not bold**".into())]
+        );
     }
 
     #[test]
     fn strikethrough_vs_subscript_disambiguated_by_run_length() {
-        assert_eq!(parse_inline("~~gone~~"), vec![Inline::Strikethrough(vec![text("gone")])]);
-        assert_eq!(parse_inline("H~2~O"), vec![text("H"), Inline::Subscript(vec![text("2")]), text("O")]);
+        assert_eq!(
+            parse_inline("~~gone~~"),
+            vec![Inline::Strikethrough(vec![text("gone")])]
+        );
+        assert_eq!(
+            parse_inline("H~2~O"),
+            vec![text("H"), Inline::Subscript(vec![text("2")]), text("O")]
+        );
     }
 
     #[test]
     fn superscript_and_highlight() {
-        assert_eq!(parse_inline("x^2^"), vec![text("x"), Inline::Superscript(vec![text("2")])]);
-        assert_eq!(parse_inline("==note=="), vec![Inline::Highlight(vec![text("note")])]);
+        assert_eq!(
+            parse_inline("x^2^"),
+            vec![text("x"), Inline::Superscript(vec![text("2")])]
+        );
+        assert_eq!(
+            parse_inline("==note=="),
+            vec![Inline::Highlight(vec![text("note")])]
+        );
     }
 
     #[test]
@@ -628,14 +736,26 @@ mod tests {
 
     #[test]
     fn whitelisted_inline_html() {
-        assert_eq!(parse_inline("<u>underlined</u>"), vec![Inline::Underline(vec![text("underlined")])]);
-        assert_eq!(parse_inline("<mark>hl</mark>"), vec![Inline::Highlight(vec![text("hl")])]);
-        assert_eq!(parse_inline("a<br>b"), vec![text("a"), Inline::LineBreak, text("b")]);
+        assert_eq!(
+            parse_inline("<u>underlined</u>"),
+            vec![Inline::Underline(vec![text("underlined")])]
+        );
+        assert_eq!(
+            parse_inline("<mark>hl</mark>"),
+            vec![Inline::Highlight(vec![text("hl")])]
+        );
+        assert_eq!(
+            parse_inline("a<br>b"),
+            vec![text("a"), Inline::LineBreak, text("b")]
+        );
     }
 
     #[test]
     fn non_whitelisted_html_falls_back_to_literal_text() {
-        assert_eq!(parse_inline("<script>bad()</script>"), vec![text("<script>bad()</script>")]);
+        assert_eq!(
+            parse_inline("<script>bad()</script>"),
+            vec![text("<script>bad()</script>")]
+        );
     }
 
     #[test]

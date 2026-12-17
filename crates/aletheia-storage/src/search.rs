@@ -33,7 +33,10 @@ pub fn index_note(conn: &Connection, note: &Note) -> StorageResult<()> {
 }
 
 pub fn remove_note(conn: &Connection, id: NoteId) -> StorageResult<()> {
-    conn.execute("DELETE FROM notes_fts WHERE note_id = ?1", params![id.to_string()])?;
+    conn.execute(
+        "DELETE FROM notes_fts WHERE note_id = ?1",
+        params![id.to_string()],
+    )?;
     Ok(())
 }
 
@@ -62,7 +65,11 @@ pub fn query(conn: &Connection, query_text: &str, limit: usize) -> StorageResult
     for r in rows {
         let (note_id, snippet, rank) = r?;
         if let Ok(id) = note_id.parse::<NoteId>() {
-            hits.push(SearchHit { note_id: id, snippet, rank });
+            hits.push(SearchHit {
+                note_id: id,
+                snippet,
+                rank,
+            });
         }
     }
     Ok(hits)

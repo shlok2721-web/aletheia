@@ -6,11 +6,12 @@ fn row_to_notebook(row: &Row) -> rusqlite::Result<Notebook> {
     let id: String = row.get("id")?;
     let parent_id: Option<String> = row.get("parent_id")?;
     Ok(Notebook {
-        id: id.parse().map_err(|_| rusqlite::Error::InvalidColumnType(0, "id".into(), rusqlite::types::Type::Text))?,
-        parent_id: parent_id
-            .map(|s| s.parse())
-            .transpose()
-            .map_err(|_| rusqlite::Error::InvalidColumnType(1, "parent_id".into(), rusqlite::types::Type::Text))?,
+        id: id.parse().map_err(|_| {
+            rusqlite::Error::InvalidColumnType(0, "id".into(), rusqlite::types::Type::Text)
+        })?,
+        parent_id: parent_id.map(|s| s.parse()).transpose().map_err(|_| {
+            rusqlite::Error::InvalidColumnType(1, "parent_id".into(), rusqlite::types::Type::Text)
+        })?,
         name: row.get("name")?,
         expanded: row.get::<_, i64>("expanded")? != 0,
         sort_order: row.get("sort_order")?,
@@ -19,7 +20,8 @@ fn row_to_notebook(row: &Row) -> rusqlite::Result<Notebook> {
 }
 
 pub fn load_all(conn: &Connection) -> StorageResult<Vec<Notebook>> {
-    let mut stmt = conn.prepare("SELECT id, parent_id, name, expanded, sort_order, icon FROM notebooks")?;
+    let mut stmt =
+        conn.prepare("SELECT id, parent_id, name, expanded, sort_order, icon FROM notebooks")?;
     let rows = stmt.query_map([], row_to_notebook)?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
@@ -53,6 +55,9 @@ pub fn upsert(conn: &Connection, notebook: &Notebook) -> StorageResult<()> {
 /// notes to parent notebook instead"), it must perform that re-parenting
 /// itself *before* calling this, via `save_note`/`save_notebook`.
 pub fn delete(conn: &Connection, id: NotebookId) -> StorageResult<()> {
-    conn.execute("DELETE FROM notebooks WHERE id = ?1", params![id.to_string()])?;
+    conn.execute(
+        "DELETE FROM notebooks WHERE id = ?1",
+        params![id.to_string()],
+    )?;
     Ok(())
 }

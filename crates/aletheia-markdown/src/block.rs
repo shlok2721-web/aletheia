@@ -26,7 +26,12 @@ pub fn parse_blocks(source: &str) -> Vec<Block> {
 /// `min_indent` and this function skips that many leading spaces/tabs
 /// when reading each line, which is how blockquote/list-item nesting
 /// shares this same function without copying strings).
-fn parse_block_sequence(lines: &[&str], i: &mut usize, end: usize, min_indent: usize) -> Vec<Block> {
+fn parse_block_sequence(
+    lines: &[&str],
+    i: &mut usize,
+    end: usize,
+    min_indent: usize,
+) -> Vec<Block> {
     let mut blocks = Vec::new();
     while *i < end {
         let raw = lines[*i];
@@ -38,7 +43,10 @@ fn parse_block_sequence(lines: &[&str], i: &mut usize, end: usize, min_indent: u
         }
 
         if let Some(level) = atx_heading_level(line) {
-            let text = line.trim_start()[level..].trim().trim_end_matches('#').trim();
+            let text = line.trim_start()[level..]
+                .trim()
+                .trim_end_matches('#')
+                .trim();
             blocks.push(Block::Heading {
                 level: level as u8,
                 inline: parse_inline(text),
@@ -154,12 +162,22 @@ fn fence_open(line: &str) -> Option<char> {
     None
 }
 
-fn parse_code_block(lines: &[&str], i: &mut usize, end: usize, min_indent: usize, fence_char: char) -> Block {
+fn parse_code_block(
+    lines: &[&str],
+    i: &mut usize,
+    end: usize,
+    min_indent: usize,
+    fence_char: char,
+) -> Block {
     let open_line = strip_indent(lines[*i], min_indent);
     let trimmed = open_line.trim_start();
     let fence_len = trimmed.chars().take_while(|c| *c == fence_char).count();
     let lang_raw = trimmed[fence_len..].trim();
-    let lang = if lang_raw.is_empty() { None } else { Some(lang_raw.to_string()) };
+    let lang = if lang_raw.is_empty() {
+        None
+    } else {
+        Some(lang_raw.to_string())
+    };
     *i += 1;
     let mut code_lines = Vec::new();
     while *i < end {
@@ -303,7 +321,8 @@ fn parse_list(lines: &[&str], i: &mut usize, end: usize, min_indent: usize) -> B
                 break;
             }
             let next_line = strip_indent(lines[j], min_indent);
-            let still_in_list = list_marker(next_line).is_some() || leading_spaces(next_line) >= first_marker.width;
+            let still_in_list =
+                list_marker(next_line).is_some() || leading_spaces(next_line) >= first_marker.width;
             if !still_in_list {
                 *i = j;
                 break;
@@ -375,7 +394,9 @@ fn parse_list(lines: &[&str], i: &mut usize, end: usize, min_indent: usize) -> B
 
     Block::List {
         kind: if ordered {
-            ListKind::Ordered { start: first_marker.start }
+            ListKind::Ordered {
+                start: first_marker.start,
+            }
         } else {
             ListKind::Unordered
         },
@@ -399,7 +420,8 @@ fn append_continuation_line(item: &mut ListItem, line: &str, width: usize) {
             item.blocks.push(Block::Paragraph(parse_inline(&combined)));
         }
     } else {
-        item.blocks.push(Block::Paragraph(parse_inline(content.trim())));
+        item.blocks
+            .push(Block::Paragraph(parse_inline(content.trim())));
     }
 }
 
@@ -411,9 +433,8 @@ fn inlines_to_plain_source(inlines: &[crate::ast::Inline]) -> String {
     for i in inlines {
         match i {
             Text(t) => s.push_str(t),
-            Bold(v) | Italic(v) | Underline(v) | Strikethrough(v) | Highlight(v) | Superscript(v) | Subscript(v) => {
-                s.push_str(&inlines_to_plain_source(v))
-            }
+            Bold(v) | Italic(v) | Underline(v) | Strikethrough(v) | Highlight(v)
+            | Superscript(v) | Subscript(v) => s.push_str(&inlines_to_plain_source(v)),
             Code(c) => s.push_str(c),
             Link { text, .. } => s.push_str(&inlines_to_plain_source(text)),
             Image { alt, .. } => s.push_str(alt),
@@ -570,7 +591,11 @@ mod tests {
     #[test]
     fn thematic_break_variants() {
         for s in ["---", "***", "___", "- - -", "* * * *"] {
-            assert_eq!(parse_blocks(s), vec![Block::ThematicBreak], "failed for {s:?}");
+            assert_eq!(
+                parse_blocks(s),
+                vec![Block::ThematicBreak],
+                "failed for {s:?}"
+            );
         }
     }
 
@@ -618,7 +643,9 @@ mod tests {
 
     #[test]
     fn blockquote_with_nested_paragraph() {
-        let blocks = parse_blocks("> Statement (I) : Something true.\n>\n> Statement (II) : Something else.");
+        let blocks = parse_blocks(
+            "> Statement (I) : Something true.\n>\n> Statement (II) : Something else.",
+        );
         let Block::BlockQuote(inner) = &blocks[0] else {
             panic!("expected blockquote")
         };
@@ -643,7 +670,12 @@ mod tests {
     fn pipe_table() {
         let src = "| A | B |\n|---|---:|\n| 1 | 2 |";
         let blocks = parse_blocks(src);
-        let Block::Table { alignment, header, rows } = &blocks[0] else {
+        let Block::Table {
+            alignment,
+            header,
+            rows,
+        } = &blocks[0]
+        else {
             panic!("expected table")
         };
         assert_eq!(alignment, &vec![Alignment::None, Alignment::Right]);

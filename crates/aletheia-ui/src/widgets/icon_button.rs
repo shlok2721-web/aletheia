@@ -58,7 +58,12 @@ impl IconButton {
         }
         widget.add_controller(motion);
 
-        Self { widget, image, icon, toggled }
+        Self {
+            widget,
+            image,
+            icon,
+            toggled,
+        }
     }
 
     /// Force the accent (orange) colorway on, independent of hover state
@@ -66,8 +71,13 @@ impl IconButton {
     /// cursor" and for the selected row's icon in the sidebar/note list.
     pub fn set_toggled(&self, on: bool) {
         self.toggled.set(on);
-        let variant = if on { IconVariant::Accent } else { IconVariant::Default };
-        self.image.set_resource(Some(&self.icon.resource_path(variant)));
+        let variant = if on {
+            IconVariant::Accent
+        } else {
+            IconVariant::Default
+        };
+        self.image
+            .set_resource(Some(&self.icon.resource_path(variant)));
         if on {
             self.widget.add_css_class("toggled");
         } else {

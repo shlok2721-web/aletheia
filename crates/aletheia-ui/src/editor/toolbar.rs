@@ -68,7 +68,11 @@ impl Toolbar {
         add(Action::Bold, IconName::Bold, "Bold (Ctrl+B)");
         add(Action::Italic, IconName::Italic, "Italic (Ctrl+I)");
         add(Action::Underline, IconName::Underline, "Underline (Ctrl+U)");
-        add(Action::Strikethrough, IconName::Strikethrough, "Strikethrough");
+        add(
+            Action::Strikethrough,
+            IconName::Strikethrough,
+            "Strikethrough",
+        );
         add(Action::Highlight, IconName::Highlighter, "Highlight");
         add(Action::TextColor, IconName::TextColor, "Text color");
         separator(&widget);

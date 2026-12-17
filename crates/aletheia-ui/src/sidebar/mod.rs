@@ -46,7 +46,11 @@ impl Sidebar {
         // --- "NOTEBOOKS" section label + collapse-all/add buttons ------
         let section = GtkBox::new(Orientation::Horizontal, 4);
         section.add_css_class("al-sidebar-section-label");
-        let section_label = Label::builder().label("NOTEBOOKS").halign(Align::Start).hexpand(true).build();
+        let section_label = Label::builder()
+            .label("NOTEBOOKS")
+            .halign(Align::Start)
+            .hexpand(true)
+            .build();
         section.append(&section_label);
         let collapse_all_btn = IconButton::with_size(IconName::CollapseAll, 13);
         collapse_all_btn.set_tooltip("Collapse all");

@@ -17,7 +17,9 @@ use uuid::Uuid;
 macro_rules! define_id {
     ($name:ident, $doc:literal) => {
         #[doc = $doc]
-        #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+        #[derive(
+            Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+        )]
         #[serde(transparent)]
         pub struct $name(pub Uuid);
 
@@ -93,7 +95,10 @@ macro_rules! define_id {
 }
 
 define_id!(NoteId, "Identifies a single [`crate::note::Note`].");
-define_id!(NotebookId, "Identifies a [`crate::notebook::Notebook`] (a folder in the sidebar tree).");
+define_id!(
+    NotebookId,
+    "Identifies a [`crate::notebook::Notebook`] (a folder in the sidebar tree)."
+);
 define_id!(TagId, "Identifies a [`crate::tag::Tag`].");
 
 #[cfg(test)]

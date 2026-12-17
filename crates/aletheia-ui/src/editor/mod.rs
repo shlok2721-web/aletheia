@@ -13,7 +13,9 @@ use aletheia_core::NoteId;
 use aletheia_icons::IconName;
 use aletheia_render_gtk::{MarkdownBuffer, Theme};
 use gtk::prelude::*;
-use gtk::{Align, Box as GtkBox, Entry, Label, Orientation, ScrolledWindow, Stack, TextBuffer, TextView};
+use gtk::{
+    Align, Box as GtkBox, Entry, Label, Orientation, ScrolledWindow, Stack, TextBuffer, TextView,
+};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -71,7 +73,10 @@ impl EditorPane {
         top_row.append(&breadcrumb);
 
         let view_mode_label = Label::new(Some("View Mode"));
-        let view_mode_pill = gtk::Button::builder().css_classes(["al-view-mode-pill"]).child(&view_mode_label).build();
+        let view_mode_pill = gtk::Button::builder()
+            .css_classes(["al-view-mode-pill"])
+            .child(&view_mode_label)
+            .build();
         top_row.append(&view_mode_pill);
 
         for icon in [
@@ -114,7 +119,10 @@ impl EditorPane {
             .right_margin(20)
             .css_classes(["al-editor-textview"])
             .build();
-        let source_scroller = ScrolledWindow::builder().vexpand(true).child(&source_view).build();
+        let source_scroller = ScrolledWindow::builder()
+            .vexpand(true)
+            .child(&source_view)
+            .build();
 
         let preview = MarkdownBuffer::new(Theme::dark());
         let preview_view = TextView::builder()
@@ -128,7 +136,10 @@ impl EditorPane {
             .right_margin(20)
             .css_classes(["al-editor-textview"])
             .build();
-        let preview_scroller = ScrolledWindow::builder().vexpand(true).child(&preview_view).build();
+        let preview_scroller = ScrolledWindow::builder()
+            .vexpand(true)
+            .child(&preview_view)
+            .build();
 
         let stack = Stack::new();
         stack.add_named(&source_scroller, Some("source"));
@@ -195,7 +206,12 @@ impl EditorPane {
 
         let breadcrumb_text = match note.notebook_id {
             Some(nb_id) => {
-                let mut chain: Vec<String> = ws.ancestors(nb_id).iter().rev().map(|n| n.name.clone()).collect();
+                let mut chain: Vec<String> = ws
+                    .ancestors(nb_id)
+                    .iter()
+                    .rev()
+                    .map(|n| n.name.clone())
+                    .collect();
                 if let Ok(nb) = ws.notebook(nb_id) {
                     chain.push(nb.name.clone());
                 }
@@ -252,7 +268,9 @@ impl EditorPane {
             if this.inner.suppress_change_handler.get() {
                 return;
             }
-            let Some(note_id) = *this.inner.current_note.borrow() else { return };
+            let Some(note_id) = *this.inner.current_note.borrow() else {
+                return;
+            };
             let mut ws = state.workspace.borrow_mut();
             if let Ok(note) = ws.note_mut(note_id) {
                 note.rename(entry.text().to_string());
@@ -281,10 +299,13 @@ impl EditorPane {
             }
             let state = state.clone();
             let this2 = this.clone();
-            let id = glib::timeout_add_local(std::time::Duration::from_millis(AUTOSAVE_DEBOUNCE_MS as u64), move || {
-                this2.flush_pending_autosave(&state);
-                glib::ControlFlow::Break
-            });
+            let id = glib::timeout_add_local(
+                std::time::Duration::from_millis(AUTOSAVE_DEBOUNCE_MS as u64),
+                move || {
+                    this2.flush_pending_autosave(&state);
+                    glib::ControlFlow::Break
+                },
+            );
             *this.inner.autosave_source.borrow_mut() = Some(id);
         });
     }
@@ -297,11 +318,17 @@ impl EditorPane {
         if let Some(src) = self.inner.autosave_source.borrow_mut().take() {
             src.remove();
         }
-        let Some(_note_id) = *self.inner.current_note.borrow() else { return };
+        let Some(_note_id) = *self.inner.current_note.borrow() else {
+            return;
+        };
         let text = self
             .inner
             .source_buffer
-            .text(&self.inner.source_buffer.start_iter(), &self.inner.source_buffer.end_iter(), false)
+            .text(
+                &self.inner.source_buffer.start_iter(),
+                &self.inner.source_buffer.end_iter(),
+                false,
+            )
             .to_string();
         state.save_current_note_body(&text);
         if *state.view_mode.borrow() == ViewMode::Preview {
@@ -332,18 +359,40 @@ impl EditorPane {
             move || this.prefix_current_line(prefix)
         };
 
-        self.inner.toolbar.connect(Action::Bold, wrap(self, "**", "**"));
-        self.inner.toolbar.connect(Action::Italic, wrap(self, "*", "*"));
-        self.inner.toolbar.connect(Action::Underline, wrap(self, "<u>", "</u>"));
-        self.inner.toolbar.connect(Action::Strikethrough, wrap(self, "~~", "~~"));
-        self.inner.toolbar.connect(Action::Highlight, wrap(self, "==", "=="));
-        self.inner.toolbar.connect(Action::Code, wrap(self, "`", "`"));
-        self.inner.toolbar.connect(Action::Link, wrap(self, "[", "](url)"));
+        self.inner
+            .toolbar
+            .connect(Action::Bold, wrap(self, "**", "**"));
+        self.inner
+            .toolbar
+            .connect(Action::Italic, wrap(self, "*", "*"));
+        self.inner
+            .toolbar
+            .connect(Action::Underline, wrap(self, "<u>", "</u>"));
+        self.inner
+            .toolbar
+            .connect(Action::Strikethrough, wrap(self, "~~", "~~"));
+        self.inner
+            .toolbar
+            .connect(Action::Highlight, wrap(self, "==", "=="));
+        self.inner
+            .toolbar
+            .connect(Action::Code, wrap(self, "`", "`"));
+        self.inner
+            .toolbar
+            .connect(Action::Link, wrap(self, "[", "](url)"));
 
-        self.inner.toolbar.connect(Action::Heading, line_prefix(self, "# "));
-        self.inner.toolbar.connect(Action::ListBullet, line_prefix(self, "- "));
-        self.inner.toolbar.connect(Action::ListOrdered, line_prefix(self, "1. "));
-        self.inner.toolbar.connect(Action::ListTask, line_prefix(self, "- [ ] "));
+        self.inner
+            .toolbar
+            .connect(Action::Heading, line_prefix(self, "# "));
+        self.inner
+            .toolbar
+            .connect(Action::ListBullet, line_prefix(self, "- "));
+        self.inner
+            .toolbar
+            .connect(Action::ListOrdered, line_prefix(self, "1. "));
+        self.inner
+            .toolbar
+            .connect(Action::ListTask, line_prefix(self, "- [ ] "));
         self.inner.toolbar.connect(Action::Divider, {
             let this = self.clone();
             move || this.insert_at_cursor("\n\n---\n\n")

@@ -88,7 +88,12 @@ impl AppWindow {
 
         // --- initial selection: "All Notes", most recently updated note ---
         note_list.set_notebook(None, &state);
-        let first_note_id = state.workspace.borrow().all_notes().max_by_key(|n| n.updated_at).map(|n| n.id);
+        let first_note_id = state
+            .workspace
+            .borrow()
+            .all_notes()
+            .max_by_key(|n| n.updated_at)
+            .map(|n| n.id);
         if let Some(id) = first_note_id {
             editor.load_note(id, &state);
             note_list.rebuild(&state);

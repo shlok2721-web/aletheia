@@ -70,9 +70,13 @@ impl AppState {
     /// not interrupt typing; see HANDOFF.md for adding a visible "unsaved
     /// changes" / retry indicator instead of only logging.
     pub fn save_current_note_body(&self, body: &str) {
-        let Some(note_id) = *self.selected_note.borrow() else { return };
+        let Some(note_id) = *self.selected_note.borrow() else {
+            return;
+        };
         let mut ws = self.workspace.borrow_mut();
-        let Ok(note) = ws.note_mut(note_id) else { return };
+        let Ok(note) = ws.note_mut(note_id) else {
+            return;
+        };
         note.set_body(body);
         if let Err(e) = self.store.save_note(note) {
             log::error!("failed to save note {note_id}: {e}");

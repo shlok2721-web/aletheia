@@ -48,16 +48,14 @@ pub fn build_tag_table(theme: &Theme) -> TextTagTable {
     };
 
     for level in 1..=6u8 {
-        add(
-            TextTag::builder()
-                .name(&names::heading(level))
-                .weight(pango::Weight::Bold.into_glib())
-                .scale(Theme::heading_scale(level))
-                .pixels_above_lines(if level <= 2 { 14 } else { 8 })
-                .pixels_below_lines(6)
-                .foreground(theme.text_primary)
-                .build(),
-        );
+        add(TextTag::builder()
+            .name(names::heading(level))
+            .weight(pango::Weight::Bold.into_glib())
+            .scale(Theme::heading_scale(level))
+            .pixels_above_lines(if level <= 2 { 14 } else { 8 })
+            .pixels_below_lines(6)
+            .foreground(theme.text_primary)
+            .build());
     }
 
     add(TextTag::builder()
@@ -156,8 +154,8 @@ pub fn build_tag_table(theme: &Theme) -> TextTagTable {
 /// a programmer error, not a runtime/user-facing condition, hence the
 /// panic rather than threading an `Option` through every call site in the
 /// renderer's hot loop).
-pub fn get<'a>(table: &'a TextTagTable, name: &str) -> TextTag {
-    table
-        .lookup(name)
-        .unwrap_or_else(|| panic!("tag {name:?} missing from tag table — renderer/tags.rs have drifted apart"))
+pub fn get(table: &TextTagTable, name: &str) -> TextTag {
+    table.lookup(name).unwrap_or_else(|| {
+        panic!("tag {name:?} missing from tag table — renderer/tags.rs have drifted apart")
+    })
 }

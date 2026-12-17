@@ -10,14 +10,17 @@ fn row_to_note(row: &Row) -> rusqlite::Result<Note> {
     let created_at: String = row.get("created_at")?;
     let updated_at: String = row.get("updated_at")?;
     let parse_ts = |s: &str| -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339(s).map(|dt| dt.with_timezone(&Utc)).unwrap_or_else(|_| Utc::now())
+        DateTime::parse_from_rfc3339(s)
+            .map(|dt| dt.with_timezone(&Utc))
+            .unwrap_or_else(|_| Utc::now())
     };
     Ok(Note {
-        id: id.parse().map_err(|_| rusqlite::Error::InvalidColumnType(0, "id".into(), rusqlite::types::Type::Text))?,
-        notebook_id: notebook_id
-            .map(|s| s.parse())
-            .transpose()
-            .map_err(|_| rusqlite::Error::InvalidColumnType(1, "notebook_id".into(), rusqlite::types::Type::Text))?,
+        id: id.parse().map_err(|_| {
+            rusqlite::Error::InvalidColumnType(0, "id".into(), rusqlite::types::Type::Text)
+        })?,
+        notebook_id: notebook_id.map(|s| s.parse()).transpose().map_err(|_| {
+            rusqlite::Error::InvalidColumnType(1, "notebook_id".into(), rusqlite::types::Type::Text)
+        })?,
         title: row.get("title")?,
         body: row.get("body")?,
         tags: BTreeSet::new(), // filled in by attach_tags
@@ -91,8 +94,15 @@ pub fn upsert(conn: &Connection, note: &Note) -> StorageResult<()> {
     Ok(())
 }
 
-pub fn replace_tags(conn: &Connection, note_id: NoteId, tags: &BTreeSet<TagId>) -> StorageResult<()> {
-    conn.execute("DELETE FROM note_tags WHERE note_id = ?1", params![note_id.to_string()])?;
+pub fn replace_tags(
+    conn: &Connection,
+    note_id: NoteId,
+    tags: &BTreeSet<TagId>,
+) -> StorageResult<()> {
+    conn.execute(
+        "DELETE FROM note_tags WHERE note_id = ?1",
+        params![note_id.to_string()],
+    )?;
     let mut stmt = conn.prepare("INSERT INTO note_tags (note_id, tag_id) VALUES (?1, ?2)")?;
     for tag in tags {
         stmt.execute(params![note_id.to_string(), tag.to_string()])?;

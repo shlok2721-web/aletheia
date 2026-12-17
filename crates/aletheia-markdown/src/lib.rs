@@ -105,7 +105,8 @@ mod integration_tests {
 
     #[test]
     fn mixed_markdown_and_whitelisted_html_in_one_line() {
-        let blocks = parse_document("This is **bold**, <u>underlined</u>, and <mark>highlighted</mark>.");
+        let blocks =
+            parse_document("This is **bold**, <u>underlined</u>, and <mark>highlighted</mark>.");
         let Block::Paragraph(inlines) = &blocks[0] else {
             panic!("expected paragraph")
         };

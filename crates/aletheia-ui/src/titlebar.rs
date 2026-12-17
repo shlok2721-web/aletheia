@@ -36,11 +36,16 @@ impl Titlebar {
         let handle_inner = GtkBox::new(Orientation::Horizontal, 8);
         handle.set_child(Some(&handle_inner));
 
-        let logo = gtk::Image::from_resource(&IconName::AppLogo.resource_path(aletheia_icons::IconVariant::Default));
+        let logo = gtk::Image::from_resource(
+            &IconName::AppLogo.resource_path(aletheia_icons::IconVariant::Default),
+        );
         logo.set_pixel_size(18);
         handle_inner.append(&logo);
 
-        let title = Label::builder().label(app_name).css_classes(["al-titlebar-title"]).build();
+        let title = Label::builder()
+            .label(app_name)
+            .css_classes(["al-titlebar-title"])
+            .build();
         handle_inner.append(&title);
         handle_inner.append(&version_badge(version_label));
 
@@ -50,7 +55,13 @@ impl Titlebar {
         // reference screenshot's titlebar: folder/workspace, fullscreen,
         // preview-eye, calendar, sync).
         let icon_row = GtkBox::new(Orientation::Horizontal, 2);
-        for icon in [IconName::Folder, IconName::Fullscreen, IconName::Eye, IconName::Calendar, IconName::Sync] {
+        for icon in [
+            IconName::Folder,
+            IconName::Fullscreen,
+            IconName::Eye,
+            IconName::Calendar,
+            IconName::Sync,
+        ] {
             let btn = IconButton::with_size(icon, 15);
             btn.set_css_classes(&["al-titlebar-icon-button"]);
             icon_row.append(&btn.widget);
@@ -79,12 +90,20 @@ impl Titlebar {
         controls.append(&close.widget);
         widget.append(&controls);
 
-        let this = Self { widget, new_note_button };
+        let this = Self {
+            widget,
+            new_note_button,
+        };
         this.wire_window_controls(&minimize, &maximize, &close);
         this
     }
 
-    fn wire_window_controls(&self, minimize: &IconButton, maximize: &IconButton, close: &IconButton) {
+    fn wire_window_controls(
+        &self,
+        minimize: &IconButton,
+        maximize: &IconButton,
+        close: &IconButton,
+    ) {
         let widget = self.widget.clone();
         minimize.connect_clicked(move |_| {
             if let Some(window) = widget.root().and_then(|r| r.downcast::<gtk::Window>().ok()) {

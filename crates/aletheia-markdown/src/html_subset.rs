@@ -18,15 +18,15 @@
 /// Inline-level whitelisted tags and the semantic meaning they carry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InlineTag {
-    Underline,    // <u>
-    Highlight,    // <mark>
-    Superscript,  // <sup>
-    Subscript,    // <sub>
-    Bold,         // <b>, <strong>
-    Italic,       // <i>, <em>
+    Underline,     // <u>
+    Highlight,     // <mark>
+    Superscript,   // <sup>
+    Subscript,     // <sub>
+    Bold,          // <b>, <strong>
+    Italic,        // <i>, <em>
     Strikethrough, // <s>, <del>, <strike>
-    Code,         // <code>, <kbd>
-    Break,        // <br>, <br/> -- void element, no closing tag
+    Code,          // <code>, <kbd>
+    Break,         // <br>, <br/> -- void element, no closing tag
 }
 
 impl InlineTag {

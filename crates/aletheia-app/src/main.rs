@@ -80,7 +80,9 @@ fn open_workspace() -> anyhow::Result<aletheia_ui::SharedState> {
 }
 
 fn app_data_dir() -> anyhow::Result<std::path::PathBuf> {
-    let base = dirs::data_dir().ok_or_else(|| anyhow::anyhow!("could not determine a per-user data directory for this OS"))?;
+    let base = dirs::data_dir().ok_or_else(|| {
+        anyhow::anyhow!("could not determine a per-user data directory for this OS")
+    })?;
     Ok(base.join("aletheia"))
 }
 
@@ -97,7 +99,7 @@ fn show_fatal_error_dialog(app: &gtk::Application, message: &str) {
         gtk::DialogFlags::MODAL,
         gtk::MessageType::Error,
         gtk::ButtonsType::Close,
-        &format!("Aletheia couldn't open your notes.\n\n{message}"),
+        format!("Aletheia couldn't open your notes.\n\n{message}"),
     );
     let app = app.clone();
     dialog.connect_response(move |dialog, _| {

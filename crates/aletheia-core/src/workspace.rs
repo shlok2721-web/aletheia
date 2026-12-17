@@ -198,7 +198,9 @@ impl Workspace {
     }
 
     pub fn tag_by_name(&self, name: &str) -> Option<&Tag> {
-        self.tags.values().find(|t| t.name.eq_ignore_ascii_case(name))
+        self.tags
+            .values()
+            .find(|t| t.name.eq_ignore_ascii_case(name))
     }
 
     // --- Aggregate stats -----------------------------------------------------

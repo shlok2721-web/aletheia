@@ -96,7 +96,13 @@ impl MarkdownBuffer {
 
     // --- Block rendering -------------------------------------------------
 
-    fn render_blocks(&self, blocks: &[Block], iter: &mut TextIter, ctx_tags: &[TextTag], depth: usize) {
+    fn render_blocks(
+        &self,
+        blocks: &[Block],
+        iter: &mut TextIter,
+        ctx_tags: &[TextTag],
+        depth: usize,
+    ) {
         for (idx, block) in blocks.iter().enumerate() {
             if idx > 0 {
                 self.insert_blank_line(iter, ctx_tags);
@@ -135,7 +141,11 @@ impl MarkdownBuffer {
                 tags.push(tag);
                 self.insert(iter, "────────────────────────", &tags);
             }
-            Block::Table { alignment, header, rows } => {
+            Block::Table {
+                alignment,
+                header,
+                rows,
+            } => {
                 self.render_table(alignment, header, rows, iter, ctx_tags);
             }
             Block::HtmlBlock(_raw) => {
@@ -152,7 +162,14 @@ impl MarkdownBuffer {
         }
     }
 
-    fn render_list(&self, kind: &ListKind, items: &[ListItem], iter: &mut TextIter, ctx_tags: &[TextTag], depth: usize) {
+    fn render_list(
+        &self,
+        kind: &ListKind,
+        items: &[ListItem],
+        iter: &mut TextIter,
+        ctx_tags: &[TextTag],
+        depth: usize,
+    ) {
         let marker_tag = get(&self.tag_table, names::LIST_MARKER);
         let indent = "    ".repeat(depth);
         for (n, item) in items.iter().enumerate() {
@@ -218,7 +235,11 @@ impl MarkdownBuffer {
             self.insert(iter, "  ", &header_tags);
         }
         self.insert(iter, "\n", ctx_tags);
-        let sep: String = widths.iter().map(|w| "-".repeat(*w)).collect::<Vec<_>>().join("  ");
+        let sep: String = widths
+            .iter()
+            .map(|w| "-".repeat(*w))
+            .collect::<Vec<_>>()
+            .join("  ");
         let muted = get(&self.tag_table, names::MUTED);
         self.insert(iter, &sep, std::slice::from_ref(&muted));
 
@@ -246,7 +267,9 @@ impl MarkdownBuffer {
             Inline::Bold(inner) => self.with_tag(inner, iter, ctx_tags, names::BOLD),
             Inline::Italic(inner) => self.with_tag(inner, iter, ctx_tags, names::ITALIC),
             Inline::Underline(inner) => self.with_tag(inner, iter, ctx_tags, names::UNDERLINE),
-            Inline::Strikethrough(inner) => self.with_tag(inner, iter, ctx_tags, names::STRIKETHROUGH),
+            Inline::Strikethrough(inner) => {
+                self.with_tag(inner, iter, ctx_tags, names::STRIKETHROUGH)
+            }
             Inline::Highlight(inner) => self.with_tag(inner, iter, ctx_tags, names::HIGHLIGHT),
             Inline::Superscript(inner) => self.with_tag(inner, iter, ctx_tags, names::SUPERSCRIPT),
             Inline::Subscript(inner) => self.with_tag(inner, iter, ctx_tags, names::SUBSCRIPT),
@@ -281,7 +304,13 @@ impl MarkdownBuffer {
         }
     }
 
-    fn with_tag(&self, inner: &[Inline], iter: &mut TextIter, ctx_tags: &[TextTag], tag_name: &str) {
+    fn with_tag(
+        &self,
+        inner: &[Inline],
+        iter: &mut TextIter,
+        ctx_tags: &[TextTag],
+        tag_name: &str,
+    ) {
         let tag = get(&self.tag_table, tag_name);
         let mut tags = ctx_tags.to_vec();
         tags.push(tag);
@@ -301,7 +330,9 @@ impl MarkdownBuffer {
         drop(id);
         let tag = TextTag::builder().name(&name).build();
         self.tag_table.add(&tag);
-        self.link_targets.borrow_mut().insert(name, href.to_string());
+        self.link_targets
+            .borrow_mut()
+            .insert(name, href.to_string());
         tag
     }
 

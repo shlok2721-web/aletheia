@@ -194,7 +194,12 @@ impl NotebookTree {
 }
 
 fn ws_expanded(state: &SharedState, id: NotebookId) -> Option<bool> {
-    state.workspace.borrow().notebook(id).ok().map(|n| n.expanded)
+    state
+        .workspace
+        .borrow()
+        .notebook(id)
+        .ok()
+        .map(|n| n.expanded)
 }
 
 impl Default for NotebookTree {

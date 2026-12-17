@@ -5,7 +5,9 @@ use rusqlite::{params, Connection, Row};
 fn row_to_tag(row: &Row) -> rusqlite::Result<Tag> {
     let id: String = row.get("id")?;
     Ok(Tag {
-        id: id.parse().map_err(|_| rusqlite::Error::InvalidColumnType(0, "id".into(), rusqlite::types::Type::Text))?,
+        id: id.parse().map_err(|_| {
+            rusqlite::Error::InvalidColumnType(0, "id".into(), rusqlite::types::Type::Text)
+        })?,
         name: row.get("name")?,
         color: row.get("color")?,
     })

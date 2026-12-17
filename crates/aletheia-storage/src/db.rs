@@ -21,7 +21,9 @@ impl Store {
         let conn = Connection::open(path)?;
         Self::configure(&conn)?;
         crate::migrations::run(&conn)?;
-        Ok(Self { conn: Mutex::new(conn) })
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
     }
 
     /// In-memory database, used by tests and by `cargo run --example` style
@@ -30,7 +32,9 @@ impl Store {
         let conn = Connection::open_in_memory()?;
         Self::configure(&conn)?;
         crate::migrations::run(&conn)?;
-        Ok(Self { conn: Mutex::new(conn) })
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
     }
 
     fn configure(conn: &Connection) -> StorageResult<()> {
@@ -107,7 +111,10 @@ impl Store {
     /// Escape hatch for maintenance tasks (VACUUM, integrity_check, manual
     /// export) that genuinely need a raw connection. Prefer adding a named
     /// method above instead of reaching for this in UI code.
-    pub fn with_raw_connection<T>(&self, f: impl FnOnce(&Connection) -> StorageResult<T>) -> StorageResult<T> {
+    pub fn with_raw_connection<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> StorageResult<T>,
+    ) -> StorageResult<T> {
         let conn = self.conn.lock().expect("db mutex poisoned");
         f(&conn)
     }

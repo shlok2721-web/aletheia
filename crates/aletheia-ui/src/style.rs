@@ -17,7 +17,8 @@ const STYLE_CSS: &str = include_str!("../resources/style.css");
 pub fn load() {
     let provider = gtk::CssProvider::new();
     provider.load_from_string(STYLE_CSS);
-    let display = gdk::Display::default().expect("no default GdkDisplay — is a display server running?");
+    let display =
+        gdk::Display::default().expect("no default GdkDisplay — is a display server running?");
     gtk::style_context_add_provider_for_display(
         &display,
         &provider,
