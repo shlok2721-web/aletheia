@@ -1574,7 +1574,7 @@ impl EditorPane {
             .root()
             .and_then(|root| root.downcast::<gtk::Window>().ok());
         let chooser = gtk::FileDialog::new();
-        chooser.set_title(Some("Insert image"));
+        chooser.set_title("Insert image");
         chooser.set_accept_label(Some("Insert"));
         chooser.set_modal(true);
         let filter = gtk::FileFilter::new();
