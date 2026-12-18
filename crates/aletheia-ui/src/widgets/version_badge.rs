@@ -2,8 +2,6 @@
 //! in the reference screenshot — i.e. it doubles as an update
 //! notification, not just a static version label).
 
-use gtk::prelude::*;
-
 /// `label` is the full text to show (e.g. `"v0.1.0"` normally, or
 /// `"v1.3.9 available"` when an update notification should be surfaced).
 /// Update-check logic itself doesn't exist yet — this is purely the

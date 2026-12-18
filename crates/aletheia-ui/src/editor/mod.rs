@@ -408,7 +408,7 @@ impl EditorPane {
             TextAlign::Justify => TextAlign::Left,
             a => a,
         };
-        inner.title_entry.set_alignment(heading.xalign());
+        gtk::prelude::EntryExt::set_alignment(&inner.title_entry, heading.xalign());
         inner.tags_row.set_halign(heading.halign());
         // Force `fit_column` to recompute even if the width did not change.
         inner.col_state.set((-1, -1));
@@ -1573,30 +1573,31 @@ impl EditorPane {
             .widget
             .root()
             .and_then(|root| root.downcast::<gtk::Window>().ok());
-        let chooser = gtk::FileChooserNative::new(
-            Some("Insert image"),
-            parent.as_ref(),
-            gtk::FileChooserAction::Open,
-            Some("Insert"),
-            Some("Cancel"),
-        );
+        let dialog = gtk::FileDialog::new();
+        dialog.set_title("Insert image");
+        dialog.set_accept_label(Some("Insert"));
         let filter = gtk::FileFilter::new();
         filter.set_name(Some("Image files"));
         filter.add_mime_type("image/*");
-        chooser.add_filter(&filter);
+        let filters = gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&filter);
+        dialog.set_filters(Some(&filters));
+        dialog.set_default_filter(Some(&filter));
 
         let this = self.clone();
-        chooser.connect_response(move |dialog, response| {
-            if response == gtk::ResponseType::Accept {
-                if let Some(file) = dialog.file() {
+        dialog.open(
+            parent.as_ref(),
+            None::<&gio::Cancellable>,
+            move |result| match result {
+                Ok(file) => {
                     let uri = file.uri();
                     let markdown_uri = uri.as_str().replace('(', "%28").replace(')', "%29");
                     this.insert_block(&format!("\n![image]({markdown_uri})\n"), 0);
                 }
+                Err(error) if error.matches(gio::IOErrorEnum::Cancelled) => {}
+                Err(error) => log::warn!("Failed to open image picker: {error}"),
             }
-            dialog.hide();
-        });
-        chooser.show();
+        );
     }
 
     /// Write a GUI-selected image width back to the source Markdown. The

@@ -808,7 +808,6 @@ fn html_tag_token(source: &str, start: usize) -> Option<(String, bool, usize, bo
     }
     let name = source[name_start..i].to_ascii_lowercase();
     let mut quote = None;
-    let mut self_closing = false;
     while i < bytes.len() {
         let b = bytes[i];
         if let Some(q) = quote {
@@ -819,7 +818,7 @@ fn html_tag_token(source: &str, start: usize) -> Option<(String, bool, usize, bo
             match b {
                 b'\'' | b'"' => quote = Some(b),
                 b'>' => {
-                    self_closing = source[start..i].trim_end().ends_with('/');
+                    let self_closing = source[start..i].trim_end().ends_with('/');
                     return Some((name, closing, i + 1, self_closing));
                 }
                 _ => {}
@@ -839,9 +838,7 @@ fn html_element_inner<'a>(
     let mut depth = 1usize;
     let mut cursor = open_end;
     while cursor < source.len() {
-        let Some(offset) = source[cursor..].find('<') else {
-            return None;
-        };
+        let offset = source[cursor..].find('<')?;
         let at = cursor + offset;
         let Some((tag, closing, tag_end, self_closing)) = html_tag_token(source, at) else {
             cursor = at + 1;

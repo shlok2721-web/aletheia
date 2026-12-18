@@ -33,10 +33,13 @@ use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::rc::Rc;
 
+type ImageResizeHandler = Rc<dyn Fn(String, String, u32)>;
+type FitHook = Rc<dyn Fn(i32)>;
+type FitHooks = Rc<RefCell<Vec<FitHook>>>;
+
 pub struct MarkdownBuffer {
     buffer: TextBuffer,
     tag_table: TextTagTable,
-    theme: crate::theme::Theme,
     /// Maps a per-link tag name (`al-link-href-{n}`) to its target URL.
     /// Rebuilt on every [`Self::render`] call; see module docs for why a
     /// full rebuild is acceptable here.
@@ -44,11 +47,11 @@ pub struct MarkdownBuffer {
     next_link_id: RefCell<u64>,
     /// Preview TextView is required to attach native child widgets (tables/images).
     view: RefCell<Option<gtk::TextView>>,
-    on_image_resized: RefCell<Option<Rc<dyn Fn(String, String, u32)>>>,
+    on_image_resized: RefCell<Option<ImageResizeHandler>>,
     /// Callbacks that re-fit full-width child widgets (tables, rules) to
     /// the visible text width. Driven by a tick callback on the view, so
     /// they follow window resizes, pane drags and zoom changes live.
-    fit_hooks: Rc<RefCell<Vec<Rc<dyn Fn(i32)>>>>,
+    fit_hooks: FitHooks,
     /// Last width handed to `fit_hooks` (-1 = force a refresh next tick).
     last_avail: Rc<Cell<i32>>,
     /// Column widths the user dragged, keyed by table identity, so a
@@ -64,7 +67,6 @@ impl MarkdownBuffer {
         Self {
             buffer,
             tag_table,
-            theme,
             link_targets: RefCell::new(HashMap::new()),
             next_link_id: RefCell::new(0),
             view: RefCell::new(None),
@@ -869,7 +871,7 @@ fn build_resizable_picture(
     initial_height: i32,
     alt: String,
     src: String,
-    resize_handler: Option<Rc<dyn Fn(String, String, u32)>>,
+    resize_handler: Option<ImageResizeHandler>,
 ) -> gtk::Overlay {
     let picture = gtk::Picture::new();
     picture.set_paintable(Some(&texture));
