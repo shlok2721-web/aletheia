@@ -105,7 +105,7 @@ pub fn build_tag_table(theme: &Theme) -> TextTagTable {
         let tabs = pango::TabArray::new(1, true);
         tabs.set_tab(0, pango::TabAlign::Left, hang);
         add(TextTag::builder()
-            .tabs(tabs)
+            .tabs(&tabs)
             .name(names::list(depth))
             .left_margin(hang + 24 * depth as i32 + 4)
             .indent(-hang)

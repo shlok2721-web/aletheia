@@ -133,18 +133,22 @@ fn parse_run(
                     end,
                     out,
                     text_buf,
-                    '~',
-                    2,
-                    Inline::Strikethrough as fn(Vec<Inline>) -> Inline,
+                    WrappedSpan {
+                        delimiter: '~',
+                        width: 2,
+                        constructor: Inline::Strikethrough as fn(Vec<Inline>) -> Inline,
+                    },
                 ) && !try_run_wrapped(
                     stream,
                     pos,
                     end,
                     out,
                     text_buf,
-                    '~',
-                    1,
-                    Inline::Subscript as fn(Vec<Inline>) -> Inline,
+                    WrappedSpan {
+                        delimiter: '~',
+                        width: 1,
+                        constructor: Inline::Subscript as fn(Vec<Inline>) -> Inline,
+                    },
                 ) {
                     text_buf.push('~');
                     *pos += 1;
@@ -157,9 +161,11 @@ fn parse_run(
                     end,
                     out,
                     text_buf,
-                    '=',
-                    2,
-                    Inline::Highlight as fn(Vec<Inline>) -> Inline,
+                    WrappedSpan {
+                        delimiter: '=',
+                        width: 2,
+                        constructor: Inline::Highlight as fn(Vec<Inline>) -> Inline,
+                    },
                 ) {
                     text_buf.push('=');
                     *pos += 1;
@@ -172,9 +178,11 @@ fn parse_run(
                     end,
                     out,
                     text_buf,
-                    '^',
-                    1,
-                    Inline::Superscript as fn(Vec<Inline>) -> Inline,
+                    WrappedSpan {
+                        delimiter: '^',
+                        width: 1,
+                        constructor: Inline::Superscript as fn(Vec<Inline>) -> Inline,
+                    },
                 ) {
                     text_buf.push('^');
                     *pos += 1;
@@ -313,21 +321,25 @@ fn try_emphasis(
 
 /// Generic helper for the fixed-width wrapped spans: `~~strike~~`,
 /// `~sub~`, `==highlight==`, `^sup^`.
+struct WrappedSpan {
+    delimiter: char,
+    width: usize,
+    constructor: fn(Vec<Inline>) -> Inline,
+}
+
 fn try_run_wrapped(
     stream: &CharStream,
     pos: &mut usize,
     end: usize,
     out: &mut Vec<Inline>,
     text_buf: &mut String,
-    delim: char,
-    want: usize,
-    ctor: fn(Vec<Inline>) -> Inline,
+    wrapped: WrappedSpan,
 ) -> bool {
-    let n = run_length(stream, *pos, end, delim);
-    if n < want {
+    let n = run_length(stream, *pos, end, wrapped.delimiter);
+    if n < wrapped.width {
         return false;
     }
-    let content_start = *pos + want;
+    let content_start = *pos + wrapped.width;
     if content_start >= end {
         return false;
     }
@@ -336,7 +348,7 @@ fn try_run_wrapped(
             return false;
         }
     }
-    match find_closing_run(stream, content_start, end, delim, want) {
+    match find_closing_run(stream, content_start, end, wrapped.delimiter, wrapped.width) {
         Some(close_start) if close_start > content_start => {
             flush(out, text_buf);
             let mut inner_pos = content_start;
@@ -350,8 +362,8 @@ fn try_run_wrapped(
                 &mut inner_buf,
             );
             flush(&mut inner_out, &mut inner_buf);
-            out.push(ctor(merge_adjacent_text(inner_out)));
-            *pos = close_start + want;
+            out.push((wrapped.constructor)(merge_adjacent_text(inner_out)));
+            *pos = close_start + wrapped.width;
             true
         }
         _ => false,
@@ -729,7 +741,6 @@ fn scan_tag_name(
     // Skip over any attributes up to the closing `>`, being careful not to
     // run past a quoted attribute value containing `>`.
     let mut in_quotes: Option<char> = None;
-    let mut self_closing = false;
     while i < end {
         match stream.char_at(i) {
             Some(q @ ('"' | '\'')) => {
@@ -741,7 +752,7 @@ fn scan_tag_name(
                 i += 1;
             }
             Some('>') if in_quotes.is_none() => {
-                self_closing = stream.slice(start, i).trim_end().ends_with('/');
+                let self_closing = stream.slice(start, i).trim_end().ends_with('/');
                 return Some((name, is_closing, i + 1, self_closing));
             }
             Some(_) => i += 1,
