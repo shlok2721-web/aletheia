@@ -102,7 +102,7 @@ pub fn build_tag_table(theme: &Theme) -> TextTagTable {
         // Explicit tab stop: the tab after the marker must land exactly on
         // the hanging indent, or the first line drifts right of the
         // wrapped lines (GTK would use its 8-space default stops).
-        let tabs = pango::TabArray::new(1, true);
+        let mut tabs = pango::TabArray::new(1, true);
         tabs.set_tab(0, pango::TabAlign::Left, hang);
         add(TextTag::builder()
             .tabs(&tabs)
