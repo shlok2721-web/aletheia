@@ -51,6 +51,10 @@ r2d2_sqlite       = { version = "0.25" }
 # whenever a crate does start using one, with zero build-time cost until
 # then (cargo only compiles what an actual crate depends on).
 serde             = { version = "1", features = ["derive"] }
+# --- vault encryption ---------------------------------------------------------
+argon2            = { version = "0.5" }
+chacha20poly1305  = { version = "0.10" }
+zeroize           = { version = "1" }
 serde_json        = { version = "1" }
 uuid              = { version = "1", features = ["v4", "serde"] }
 chrono            = { version = "0.4", features = ["serde"] }

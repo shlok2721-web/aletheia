@@ -289,7 +289,12 @@ impl AppWindow {
         outer.set_end_child(Some(&inner));
         inner.set_start_child(Some(note_list.widget()));
         inner.set_end_child(Some(editor.widget()));
-        window.set_child(Some(&outer));
+        // The window content sits in an overlay so a slim grip along its top
+        // edge can resize the top bar by dragging.
+        let content_overlay = gtk::Overlay::new();
+        content_overlay.set_child(Some(&outer));
+        content_overlay.add_overlay(&crate::titlebar::height_grip(&state));
+        window.set_child(Some(&content_overlay));
 
         let save: Rc<dyn Fn()> = {
             let state = state.clone();

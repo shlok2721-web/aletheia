@@ -233,8 +233,9 @@ impl EditorPane {
             .child(&source_view)
             .build();
 
-        let preview =
-            MarkdownBuffer::new(Theme::dark_with_accent(&state.ui.borrow().accent_panel3));
+        let preview = MarkdownBuffer::new(Theme::dark_with_accent(
+            &state.ui.borrow().accent_panel3,
+        ));
         let (preview_search_tag, preview_active_search_tag) =
             add_search_tags(preview.buffer(), "al-preview-find");
         let preview_view = TextView::builder()
@@ -343,9 +344,9 @@ impl EditorPane {
         let resize_editor = Rc::downgrade(&this.inner);
         this.inner
             .preview
-            .set_image_resize_handler(move |src, alt, width| {
+            .set_image_resize_handler(move |src, alt, width, offset| {
                 if let Some(inner) = resize_editor.upgrade() {
-                    EditorPane { inner }.persist_image_width(&src, &alt, width);
+                    EditorPane { inner }.persist_image_attrs(&src, &alt, width, offset);
                 }
             });
 
@@ -372,15 +373,15 @@ impl EditorPane {
         this.apply_appearance(&ui_now);
         {
             let weak = Rc::downgrade(&this.inner);
-            this.inner
-                .widget
-                .add_tick_callback(move |w, _| match weak.upgrade() {
+            this.inner.widget.add_tick_callback(move |w, _| {
+                match weak.upgrade() {
                     Some(inner) => {
                         EditorPane { inner }.fit_column(w.width());
                         glib::ControlFlow::Continue
                     }
                     None => glib::ControlFlow::Break,
-                });
+                }
+            });
         }
 
         // Make the stack / pill / toolbar agree with the initial mode.
@@ -399,16 +400,15 @@ impl EditorPane {
     /// settings window changes one of them.
     pub fn apply_appearance(&self, ui: &crate::config::UiConfig) {
         let inner = &self.inner;
-        inner.preview.set_alignment(
-            ui.heading_align.justification(),
-            ui.text_align.justification(),
-        );
+        inner
+            .preview
+            .set_alignment(ui.heading_align.justification(), ui.text_align.justification());
         // The title and tag chips follow the heading alignment.
         let heading = match ui.heading_align {
             TextAlign::Justify => TextAlign::Left,
             a => a,
         };
-        gtk::prelude::EntryExt::set_alignment(&inner.title_entry, heading.xalign());
+        inner.title_entry.set_alignment(heading.xalign());
         inner.tags_row.set_halign(heading.halign());
         // Force `fit_column` to recompute even if the width did not change.
         inner.col_state.set((-1, -1));
@@ -1573,41 +1573,40 @@ impl EditorPane {
             .widget
             .root()
             .and_then(|root| root.downcast::<gtk::Window>().ok());
-        let dialog = gtk::FileDialog::new();
-        dialog.set_title("Insert image");
-        dialog.set_accept_label(Some("Insert"));
+        let chooser = gtk::FileChooserNative::new(
+            Some("Insert image"),
+            parent.as_ref(),
+            gtk::FileChooserAction::Open,
+            Some("Insert"),
+            Some("Cancel"),
+        );
         let filter = gtk::FileFilter::new();
         filter.set_name(Some("Image files"));
         filter.add_mime_type("image/*");
-        let filters = gio::ListStore::new::<gtk::FileFilter>();
-        filters.append(&filter);
-        dialog.set_filters(Some(&filters));
-        dialog.set_default_filter(Some(&filter));
+        chooser.add_filter(&filter);
 
         let this = self.clone();
-        dialog.open(
-            parent.as_ref(),
-            None::<&gio::Cancellable>,
-            move |result| match result {
-                Ok(file) => {
+        chooser.connect_response(move |dialog, response| {
+            if response == gtk::ResponseType::Accept {
+                if let Some(file) = dialog.file() {
                     let uri = file.uri();
                     let markdown_uri = uri.as_str().replace('(', "%28").replace(')', "%29");
                     this.insert_block(&format!("\n![image]({markdown_uri})\n"), 0);
                 }
-                Err(error) if error.matches(gio::IOErrorEnum::Cancelled) => {}
-                Err(error) => log::warn!("Failed to open image picker: {error}"),
-            },
-        );
+            }
+            dialog.hide();
+        });
+        chooser.show();
     }
 
     /// Write a GUI-selected image width back to the source Markdown. The
     /// source-buffer change goes through the existing autosave/undo path.
-    fn persist_image_width(&self, src: &str, alt: &str, width: u32) {
+    fn persist_image_attrs(&self, src: &str, alt: &str, width: u32, offset: i32) {
         let buffer = &self.inner.source_buffer;
         let body = buffer
             .text(&buffer.start_iter(), &buffer.end_iter(), false)
             .to_string();
-        let Some(updated) = update_image_width_in_source(&body, src, alt, width) else {
+        let Some(updated) = update_image_attrs_in_source(&body, src, alt, width, offset) else {
             return;
         };
         if updated == body {
@@ -1831,7 +1830,27 @@ fn open_link(href: &str) {
 /// Update the width extension on the matching Markdown or HTML image.
 /// Matching both `src` and `alt` avoids changing another occurrence of the
 /// same asset when a note contains more than one image.
+/// `{width=480}` or `{width=480 x=-120}` (x omitted when centred).
+fn image_attr_text(width: u32, offset: i32) -> String {
+    if offset == 0 {
+        format!("{{width={width}}}")
+    } else {
+        format!("{{width={width} x={offset}}}")
+    }
+}
+
+#[allow(dead_code)]
 fn update_image_width_in_source(source: &str, src: &str, alt: &str, width: u32) -> Option<String> {
+    update_image_attrs_in_source(source, src, alt, width, 0)
+}
+
+fn update_image_attrs_in_source(
+    source: &str,
+    src: &str,
+    alt: &str,
+    width: u32,
+    offset: i32,
+) -> Option<String> {
     {
         let mut cursor = 0usize;
         let marker = format!("![{alt}](");
@@ -1858,16 +1877,17 @@ fn update_image_width_in_source(source: &str, src: &str, alt: &str, width: u32) 
                 if suffix.starts_with('{') {
                     if let Some(end_rel) = suffix.find('}') {
                         let attr = &suffix[1..end_rel];
-                        if attr.trim_start().starts_with("width") {
+                        let t = attr.trim_start();
+                        if t.starts_with("width") || t.starts_with("x=") {
                             updated.replace_range(
                                 after..after + end_rel + 1,
-                                &format!("{{width={width}}}"),
+                                &image_attr_text(width, offset),
                             );
                             return Some(updated);
                         }
                     }
                 }
-                updated.insert_str(after, &format!("{{width={width}}}"));
+                updated.insert_str(after, &image_attr_text(width, offset));
                 return Some(updated);
             }
             cursor = close + 1;

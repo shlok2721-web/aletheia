@@ -8,7 +8,10 @@
 //! The page is built from "cards": rounded groups of rows, each row being a
 //! title (+ optional hint) on the left and its control on the right.
 
-use crate::config::{valid_hex, TextAlign, UiConfig, CONTENT_WIDTHS, MAX_UI_SCALE, MIN_UI_SCALE};
+use crate::config::{
+    valid_hex, TextAlign, UiConfig, CONTENT_WIDTHS, MAX_TOPBAR_HEIGHT, MAX_UI_SCALE, MIN_TOPBAR_HEIGHT,
+    MIN_UI_SCALE,
+};
 use crate::state::SharedState;
 use crate::style;
 use gtk::prelude::*;
@@ -263,11 +266,16 @@ pub fn open_page(
             Some("Paragraphs in the reading view. Lists, quotes and code stay left-aligned unless you pick Justify."),
         );
         let (apply, changed) = (apply.clone(), on_appearance_change.clone());
-        let opts: Vec<(TextAlign, &str)> = TextAlign::ALL.iter().map(|a| (*a, a.label())).collect();
-        r.append(&segmented(&opts, state.ui.borrow().text_align, move |v| {
-            apply(&|c| c.text_align = v);
-            changed();
-        }));
+        let opts: Vec<(TextAlign, &str)> =
+            TextAlign::ALL.iter().map(|a| (*a, a.label())).collect();
+        r.append(&segmented(
+            &opts,
+            state.ui.borrow().text_align,
+            move |v| {
+                apply(&|c| c.text_align = v);
+                changed();
+            },
+        ));
         layout.append(&r);
     }
     {
@@ -319,10 +327,29 @@ pub fn open_page(
         layout.append(&r);
     }
     {
-        let r = row(
-            "Compact note list",
-            Some("One line per note: title and time."),
+        let r = row("Top bar height", Some("Also: drag the bottom edge of the top bar."));
+        let bar = gtk::Scale::with_range(
+            gtk::Orientation::Horizontal,
+            MIN_TOPBAR_HEIGHT as f64,
+            MAX_TOPBAR_HEIGHT as f64,
+            1.0,
         );
+        bar.set_value(state.ui.borrow().topbar_height as f64);
+        bar.set_width_request(190);
+        bar.set_draw_value(true);
+        bar.set_digits(0);
+        bar.set_value_pos(gtk::PositionType::Right);
+        bar.set_valign(gtk::Align::Center);
+        let apply = apply.clone();
+        bar.connect_value_changed(move |s| {
+            let v = s.value().round() as i32;
+            apply(&|c| c.topbar_height = v);
+        });
+        r.append(&bar);
+        layout.append(&r);
+    }
+    {
+        let r = row("Compact note list", Some("One line per note: title and time."));
         let sw = gtk::Switch::builder()
             .active(state.ui.borrow().notelist_compact)
             .valign(gtk::Align::Center)
@@ -432,7 +459,10 @@ pub fn open_page(
                 entry.set_text(field(&mut d));
             }
             scale.set_value(1.0);
-            apply(&|c| c.ui_scale = 1.0);
+            apply(&|c| {
+                c.ui_scale = 1.0;
+                c.topbar_height = crate::config::DEFAULT_TOPBAR_HEIGHT;
+            });
         });
     }
     footer.append(&reset);

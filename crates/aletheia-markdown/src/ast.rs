@@ -91,6 +91,9 @@ pub enum Inline {
         /// Optional display width in logical pixels. This is Aletheia's
         /// lightweight image-size extension: `![alt](src){width=480}`.
         width: Option<u32>,
+        /// Horizontal shift from the centred position, in logical pixels
+        /// (`{width=480 x=-120}`). 0 = centred.
+        offset_x: i32,
     },
     /// A hard line break (`<br>`, or a line ending with two-or-more
     /// trailing spaces, or a line ending with `\`).

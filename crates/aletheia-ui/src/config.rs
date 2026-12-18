@@ -41,13 +41,11 @@ pub const DEFAULT_ACCENT: &str = "#d9905a";
 pub const THEME_REV: u32 = 2;
 
 /// Reading-column presets for the editor (0 = use the full pane width).
-pub const CONTENT_WIDTHS: [(i32, &str); 4] = [
-    (0, "Full"),
-    (1240, "Wide"),
-    (1040, "Medium"),
-    (860, "Narrow"),
-];
+pub const CONTENT_WIDTHS: [(i32, &str); 4] = [(0, "Full"), (1240, "Wide"), (1040, "Medium"), (860, "Narrow")];
 pub const DEFAULT_CONTENT_WIDTH: i32 = 1040;
+pub const DEFAULT_TOPBAR_HEIGHT: i32 = 44;
+pub const MIN_TOPBAR_HEIGHT: i32 = 32;
+pub const MAX_TOPBAR_HEIGHT: i32 = 84;
 
 /// Horizontal alignment of rendered headings / body text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -151,6 +149,8 @@ pub struct UiConfig {
     pub text_align: TextAlign,
     /// Max width of the editor's reading column in px (0 = full width).
     pub content_width: i32,
+    /// Height of the top bar in px (drag its bottom edge, or Settings).
+    pub topbar_height: i32,
 }
 
 impl Default for UiConfig {
@@ -174,6 +174,7 @@ impl Default for UiConfig {
             heading_align: TextAlign::Left,
             text_align: TextAlign::Left,
             content_width: DEFAULT_CONTENT_WIDTH,
+            topbar_height: DEFAULT_TOPBAR_HEIGHT,
         }
     }
 }
@@ -265,6 +266,11 @@ impl UiConfig {
                         cfg.text_align = v;
                     }
                 }
+                "topbar_height" => {
+                    if let Ok(v) = value.parse() {
+                        cfg.topbar_height = v;
+                    }
+                }
                 "content_width" => {
                     if let Ok(v) = value.parse() {
                         cfg.content_width = v;
@@ -346,6 +352,7 @@ impl UiConfig {
              heading_align={}\n\
              text_align={}\n\
              content_width={}\n\
+             topbar_height={}\n\
              theme_rev={}\n",
             self.sidebar_width,
             self.notelist_width,
@@ -365,6 +372,7 @@ impl UiConfig {
             self.heading_align.key(),
             self.text_align.key(),
             self.content_width,
+            self.topbar_height,
             THEME_REV,
         )
     }
@@ -404,6 +412,7 @@ impl UiConfig {
         } else {
             self.content_width.clamp(560, 2400)
         };
+        self.topbar_height = self.topbar_height.clamp(MIN_TOPBAR_HEIGHT, MAX_TOPBAR_HEIGHT);
         self.ui_scale = if self.ui_scale.is_finite() {
             self.ui_scale.clamp(MIN_UI_SCALE, MAX_UI_SCALE)
         } else {

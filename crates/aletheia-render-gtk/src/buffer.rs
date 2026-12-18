@@ -33,13 +33,10 @@ use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::rc::Rc;
 
-type ImageResizeHandler = Rc<dyn Fn(String, String, u32)>;
-type FitHook = Rc<dyn Fn(i32)>;
-type FitHooks = Rc<RefCell<Vec<FitHook>>>;
-
 pub struct MarkdownBuffer {
     buffer: TextBuffer,
     tag_table: TextTagTable,
+    theme: crate::theme::Theme,
     /// Maps a per-link tag name (`al-link-href-{n}`) to its target URL.
     /// Rebuilt on every [`Self::render`] call; see module docs for why a
     /// full rebuild is acceptable here.
@@ -47,11 +44,11 @@ pub struct MarkdownBuffer {
     next_link_id: RefCell<u64>,
     /// Preview TextView is required to attach native child widgets (tables/images).
     view: RefCell<Option<gtk::TextView>>,
-    on_image_resized: RefCell<Option<ImageResizeHandler>>,
+    on_image_resized: RefCell<Option<Rc<dyn Fn(String, String, u32, i32)>>>,
     /// Callbacks that re-fit full-width child widgets (tables, rules) to
     /// the visible text width. Driven by a tick callback on the view, so
     /// they follow window resizes, pane drags and zoom changes live.
-    fit_hooks: FitHooks,
+    fit_hooks: Rc<RefCell<Vec<Rc<dyn Fn(i32)>>>>,
     /// Last width handed to `fit_hooks` (-1 = force a refresh next tick).
     last_avail: Rc<Cell<i32>>,
     /// Column widths the user dragged, keyed by table identity, so a
@@ -67,6 +64,7 @@ impl MarkdownBuffer {
         Self {
             buffer,
             tag_table,
+            theme,
             link_targets: RefCell::new(HashMap::new()),
             next_link_id: RefCell::new(0),
             view: RefCell::new(None),
@@ -132,7 +130,7 @@ impl MarkdownBuffer {
 
     /// Called when a user drags an image's resize grip. The UI layer writes
     /// the new width back into the source Markdown and autosaves it.
-    pub fn set_image_resize_handler(&self, handler: impl Fn(String, String, u32) + 'static) {
+    pub fn set_image_resize_handler(&self, handler: impl Fn(String, String, u32, i32) + 'static) {
         *self.on_image_resized.borrow_mut() = Some(Rc::new(handler));
     }
 
@@ -694,9 +692,13 @@ impl MarkdownBuffer {
                 self.render_inlines(text, iter, &tags);
             }
             Inline::Image {
-                alt, src, width, ..
+                alt,
+                src,
+                width,
+                offset_x,
+                ..
             } => {
-                self.render_image(alt, src, *width, iter, ctx_tags);
+                self.render_image(alt, src, *width, *offset_x, iter, ctx_tags);
             }
             Inline::LineBreak => {
                 self.insert(iter, "\n", ctx_tags);
@@ -709,6 +711,7 @@ impl MarkdownBuffer {
         alt: &str,
         src: &str,
         width: Option<u32>,
+        offset_x: i32,
         iter: &mut TextIter,
         ctx_tags: &[TextTag],
     ) {
@@ -733,6 +736,29 @@ impl MarkdownBuffer {
         loading.set_halign(gtk::Align::Start);
         holder.append(&loading);
 
+        // The holder is as wide as the text column, so the picture inside it
+        // can be centred (and shifted sideways) by margin alone. The fit hook
+        // keeps it in step with the pane width.
+        holder.set_halign(gtk::Align::Start);
+        holder.set_hexpand(false);
+        let avail_cell = Rc::new(Cell::new(self.current_avail()));
+        holder.set_size_request(avail_cell.get().max(1), -1);
+        let place_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::default();
+        {
+            let (weak, avail_cell, place_slot) =
+                (holder.downgrade(), avail_cell.clone(), place_slot.clone());
+            self.fit_hooks.borrow_mut().push(Rc::new(move |avail| {
+                if let Some(holder) = weak.upgrade() {
+                    avail_cell.set(avail);
+                    holder.set_size_request(avail.max(1), -1);
+                    let place = place_slot.borrow().clone();
+                    if let Some(place) = place {
+                        place();
+                    }
+                }
+            }));
+        }
+
         let alt_text = alt.to_string();
         let src_text = src.to_string();
         let resize_handler = self.on_image_resized.borrow().clone();
@@ -743,6 +769,7 @@ impl MarkdownBuffer {
         };
         let holder_for_load = holder.clone();
         let loading_for_load = loading.clone();
+        let (avail_for_load, place_slot_for_load) = (avail_cell.clone(), place_slot.clone());
         target_file.load_contents_async(None::<&gio::Cancellable>, move |result| match result {
             Ok((contents, _etag)) => {
                 let bytes = glib::Bytes::from_owned(contents.to_vec());
@@ -756,16 +783,21 @@ impl MarkdownBuffer {
                         let aspect = native_height as f64 / native_width as f64;
                         let display_height =
                             ((display_width as f64 * aspect).round() as i32).max(1);
-                        let overlay = build_resizable_picture(
+                        let (overlay, place) = build_resizable_picture(
+                            &holder_for_load,
+                            avail_for_load,
                             texture,
                             display_width,
                             display_height,
+                            offset_x,
                             alt_text,
                             src_text,
                             resize_handler,
                         );
                         holder_for_load.remove(&loading_for_load);
                         holder_for_load.append(&overlay);
+                        place();
+                        *place_slot_for_load.borrow_mut() = Some(place);
                     }
                     Err(error) => {
                         loading_for_load.set_label(&format!("Image format not supported: {error}"))
@@ -865,14 +897,30 @@ impl MarkdownBuffer {
     }
 }
 
+/// Builds the picture + its resize grip. Returns the overlay and a `place`
+/// closure that (re)positions it inside `holder` (centred, plus the user's
+/// horizontal shift).
+///
+/// Interaction (all gestures live on the stationary `holder`, because the
+/// overlay itself moves/grows while dragging and would corrupt the offsets):
+/// * drag the corner grip → resize (centre stays put, so the grip follows the
+///   pointer);
+/// * drag anywhere else on the image → shift it left/right (horizontal only).
+///
+/// Nothing is written while dragging: the live size/offset are plain local
+/// values, and the handler runs once, on release.
+#[allow(clippy::too_many_arguments)]
 fn build_resizable_picture(
+    holder: &gtk::Box,
+    avail: Rc<Cell<i32>>,
     texture: gdk::Texture,
     initial_width: i32,
     initial_height: i32,
+    initial_offset: i32,
     alt: String,
     src: String,
-    resize_handler: Option<ImageResizeHandler>,
-) -> gtk::Overlay {
+    resize_handler: Option<Rc<dyn Fn(String, String, u32, i32)>>,
+) -> (gtk::Overlay, Rc<dyn Fn()>) {
     let picture = gtk::Picture::new();
     picture.set_paintable(Some(&texture));
     picture.set_can_shrink(true);
@@ -885,52 +933,126 @@ fn build_resizable_picture(
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&picture));
     overlay.add_css_class("al-render-image");
+    overlay.set_halign(gtk::Align::Start);
+    overlay.set_valign(gtk::Align::Start);
+    overlay.set_cursor_from_name(Some("grab"));
 
-    // A label avoids GtkButton's click gesture competing with the drag
-    // recognizer; the small grip is purely a mouse-resize affordance.
+    // A label (not a button) so no click gesture competes with the drag.
     let handle = gtk::Label::new(Some("↘"));
     handle.set_can_target(true);
     handle.add_css_class("al-image-resize-handle");
-    handle.set_tooltip_text(Some("Drag to resize this image"));
+    handle.set_tooltip_text(Some("Drag to resize"));
     handle.set_halign(gtk::Align::End);
     handle.set_valign(gtk::Align::End);
+    handle.set_cursor_from_name(Some("nwse-resize"));
     overlay.add_overlay(&handle);
 
-    let start_width = Rc::new(Cell::new(initial_width));
+    // Live (uncommitted) state.
+    let offset = Rc::new(Cell::new(initial_offset));
     let aspect = initial_height as f64 / initial_width.max(1) as f64;
-    let drag = gtk::GestureDrag::new();
-    {
-        let start_width = start_width.clone();
-        let picture = picture.clone();
-        drag.connect_drag_begin(move |_, _, _| {
-            let requested = picture.width_request();
-            start_width.set(if requested > 0 {
-                requested
+
+    let place: Rc<dyn Fn()> = {
+        let (overlay, picture, offset, avail) =
+            (overlay.clone(), picture.clone(), offset.clone(), avail.clone());
+        Rc::new(move || {
+            let w = picture.width_request().max(1);
+            let a = avail.get();
+            let left = if a <= 0 {
+                0
             } else {
-                initial_width
-            });
+                (a / 2 + offset.get() - w / 2).clamp(0, (a - w).max(0))
+            };
+            overlay.set_margin_start(left);
+        })
+    };
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Mode {
+        None,
+        Resize,
+        Shift,
+    }
+    let mode = Rc::new(Cell::new(Mode::None));
+    // (width, offset) at the moment the drag began.
+    let origin = Rc::new(Cell::new((initial_width, initial_offset)));
+    let drag = gtk::GestureDrag::new();
+    drag.set_button(1);
+    {
+        let (mode, origin, picture, offset) =
+            (mode.clone(), origin.clone(), picture.clone(), offset.clone());
+        let (handle, overlay, holder) = (handle.clone(), overlay.clone(), holder.clone());
+        drag.connect_drag_begin(move |gesture, x, y| {
+            let at = gtk::graphene::Point::new(x as f32, y as f32);
+            let hit = |w: &gtk::Widget| {
+                w.compute_bounds(&holder)
+                    .map(|r| r.contains_point(&at))
+                    .unwrap_or(false)
+            };
+            let m = if hit(handle.upcast_ref()) {
+                Mode::Resize
+            } else if hit(overlay.upcast_ref()) {
+                Mode::Shift
+            } else {
+                Mode::None
+            };
+            mode.set(m);
+            if m == Mode::None {
+                gesture.set_state(gtk::EventSequenceState::Denied);
+                return;
+            }
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            origin.set((picture.width_request().max(1), offset.get()));
         });
     }
     {
-        let start_width = start_width.clone();
-        let picture = picture.clone();
+        let (mode, origin, picture, offset, place, avail) = (
+            mode.clone(),
+            origin.clone(),
+            picture.clone(),
+            offset.clone(),
+            place.clone(),
+            avail.clone(),
+        );
         drag.connect_drag_update(move |_, dx, _| {
-            let width = ((start_width.get() as f64 + dx).round() as i32).clamp(64, 2400);
-            let height = ((width as f64 * aspect).round() as i32).max(1);
-            picture.set_size_request(width, height);
-        });
-    }
-    {
-        let start_width = start_width.clone();
-        drag.connect_drag_end(move |_, dx, _| {
-            let width = ((start_width.get() as f64 + dx).round() as i32).clamp(64, 2400);
-            if let Some(handler) = resize_handler.as_ref() {
-                handler(src.clone(), alt.clone(), width as u32);
+            let (w0, o0) = origin.get();
+            match mode.get() {
+                Mode::Resize => {
+                    // Centre fixed, so the right edge (and the grip) follows
+                    // the pointer: width changes by twice the drag distance.
+                    let cap = avail.get().max(64).min(2400);
+                    let width = ((w0 as f64 + 2.0 * dx).round() as i32).clamp(64, cap);
+                    let height = ((width as f64 * aspect).round() as i32).max(1);
+                    picture.set_size_request(width, height);
+                    place();
+                }
+                Mode::Shift => {
+                    let half = (avail.get() / 2).max(0);
+                    offset.set(((o0 as f64 + dx).round() as i32).clamp(-half, half));
+                    place();
+                }
+                Mode::None => {}
             }
         });
     }
-    handle.add_controller(drag);
-    overlay
+    {
+        let (mode, picture, offset) = (mode.clone(), picture.clone(), offset.clone());
+        drag.connect_drag_end(move |_, _, _| {
+            if mode.replace(Mode::None) == Mode::None {
+                return;
+            }
+            let width = picture.width_request().max(64) as u32;
+            let x = offset.get();
+            if let Some(handler) = resize_handler.clone() {
+                let (src, alt) = (src.clone(), alt.clone());
+                // Saving rewrites the note and re-renders the preview, which
+                // destroys this widget and this gesture; never do that from
+                // inside the gesture's own signal.
+                glib::idle_add_local_once(move || handler(src, alt, width, x));
+            }
+        });
+    }
+    holder.add_controller(drag);
+    (overlay, place)
 }
 
 fn inlines_to_pango_markup(inlines: &[Inline]) -> String {

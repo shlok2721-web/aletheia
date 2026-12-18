@@ -50,6 +50,20 @@ impl Titlebar {
             &IconName::AppLogo.resource_path(aletheia_icons::IconVariant::Default),
         );
         logo.set_pixel_size(20);
+        // Discreet entry to the encrypted vault: click the app icon. (Claiming
+        // the press keeps the click from starting a window drag.)
+        {
+            let click = gtk::GestureClick::new();
+            click.set_button(1);
+            click.connect_pressed(|g, _, _, _| g.set_state(gtk::EventSequenceState::Claimed));
+            let logo2 = logo.clone();
+            click.connect_released(move |_, _, _, _| {
+                if let Some(win) = logo2.root().and_downcast::<gtk::Window>() {
+                    crate::vault::open(&win);
+                }
+            });
+            logo.add_controller(click);
+        }
         handle_inner.append(&logo);
 
         let title = Label::builder()
@@ -158,4 +172,58 @@ impl Titlebar {
             }
         });
     }
+}
+
+/// A thin, invisible strip overlaid on the very top of the window content
+/// (i.e. just under the top bar). Dragging it up/down resizes the top bar;
+/// the new height is applied live and saved to `ui.conf` on release.
+///
+/// The pointer position is tracked in *window* coordinates: the strip itself
+/// moves while the bar grows, which would make plain drag offsets drift.
+pub fn height_grip(state: &crate::state::SharedState) -> gtk::Widget {
+    use crate::config::{MAX_TOPBAR_HEIGHT, MIN_TOPBAR_HEIGHT};
+    let grip = GtkBox::new(Orientation::Horizontal, 0);
+    grip.add_css_class("al-titlebar-grip");
+    grip.set_size_request(-1, 7);
+    grip.set_valign(gtk::Align::Start);
+    grip.set_halign(gtk::Align::Fill);
+    grip.set_cursor_from_name(Some("ns-resize"));
+    grip.set_tooltip_text(Some("Drag to resize the top bar"));
+
+    let window_y = |g: &GtkBox| -> f64 {
+        g.root()
+            .and_then(|r| g.compute_point(r.upcast_ref::<gtk::Widget>(), &gtk::graphene::Point::new(0.0, 0.0)))
+            .map(|p| p.y() as f64)
+            .unwrap_or(0.0)
+    };
+    let start: std::rc::Rc<std::cell::Cell<(f64, i32)>> = Default::default();
+    let drag = gtk::GestureDrag::new();
+    drag.set_button(1);
+    {
+        let (start, state, grip) = (start.clone(), state.clone(), grip.clone());
+        drag.connect_drag_begin(move |_, _, y| {
+            start.set((window_y(&grip) + y, state.ui.borrow().topbar_height));
+        });
+    }
+    {
+        let (start, state, grip) = (start.clone(), state.clone(), grip.clone());
+        drag.connect_drag_update(move |g, _, dy| {
+            let (abs_start, h0) = start.get();
+            let (_, sy) = g.start_point().unwrap_or((0.0, 0.0));
+            let now = window_y(&grip) + sy + dy;
+            let h = (h0 as f64 + (now - abs_start)).round() as i32;
+            let h = h.clamp(MIN_TOPBAR_HEIGHT, MAX_TOPBAR_HEIGHT);
+            let mut ui = state.ui.borrow_mut();
+            if ui.topbar_height != h {
+                ui.topbar_height = h;
+                crate::style::apply_theme(&ui);
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        drag.connect_drag_end(move |_, _, _| state.ui.borrow().save());
+    }
+    grip.add_controller(drag);
+    grip.upcast()
 }

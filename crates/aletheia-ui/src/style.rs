@@ -270,7 +270,7 @@ pub fn apply_theme(cfg: &UiConfig) {
         soft = mix(p3, a, 0.22),
         sel = mix(p3, W, 0.07),
         chip = mix(p3, W, 0.05),
-        tbh = (44.0 * cfg.ui_scale).round() as i32,
+        tbh = cfg.topbar_height,
         tool = mix(p2, W, 0.01),
         pop = mix(p3, W, 0.08),
         line = mix(p2, W, 0.09),

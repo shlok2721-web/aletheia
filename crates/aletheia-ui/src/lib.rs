@@ -46,6 +46,7 @@ pub mod sidebar;
 pub mod state;
 pub mod style;
 pub mod titlebar;
+pub mod vault;
 pub mod widgets;
 
 pub use app_window::AppWindow;

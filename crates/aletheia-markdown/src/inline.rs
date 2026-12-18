@@ -133,22 +133,18 @@ fn parse_run(
                     end,
                     out,
                     text_buf,
-                    WrappedRun {
-                        delimiter: '~',
-                        width: 2,
-                        constructor: Inline::Strikethrough,
-                    },
+                    '~',
+                    2,
+                    Inline::Strikethrough as fn(Vec<Inline>) -> Inline,
                 ) && !try_run_wrapped(
                     stream,
                     pos,
                     end,
                     out,
                     text_buf,
-                    WrappedRun {
-                        delimiter: '~',
-                        width: 1,
-                        constructor: Inline::Subscript,
-                    },
+                    '~',
+                    1,
+                    Inline::Subscript as fn(Vec<Inline>) -> Inline,
                 ) {
                     text_buf.push('~');
                     *pos += 1;
@@ -161,11 +157,9 @@ fn parse_run(
                     end,
                     out,
                     text_buf,
-                    WrappedRun {
-                        delimiter: '=',
-                        width: 2,
-                        constructor: Inline::Highlight,
-                    },
+                    '=',
+                    2,
+                    Inline::Highlight as fn(Vec<Inline>) -> Inline,
                 ) {
                     text_buf.push('=');
                     *pos += 1;
@@ -178,11 +172,9 @@ fn parse_run(
                     end,
                     out,
                     text_buf,
-                    WrappedRun {
-                        delimiter: '^',
-                        width: 1,
-                        constructor: Inline::Superscript,
-                    },
+                    '^',
+                    1,
+                    Inline::Superscript as fn(Vec<Inline>) -> Inline,
                 ) {
                     text_buf.push('^');
                     *pos += 1;
@@ -321,25 +313,21 @@ fn try_emphasis(
 
 /// Generic helper for the fixed-width wrapped spans: `~~strike~~`,
 /// `~sub~`, `==highlight==`, `^sup^`.
-struct WrappedRun {
-    delimiter: char,
-    width: usize,
-    constructor: fn(Vec<Inline>) -> Inline,
-}
-
 fn try_run_wrapped(
     stream: &CharStream,
     pos: &mut usize,
     end: usize,
     out: &mut Vec<Inline>,
     text_buf: &mut String,
-    run: WrappedRun,
+    delim: char,
+    want: usize,
+    ctor: fn(Vec<Inline>) -> Inline,
 ) -> bool {
-    let n = run_length(stream, *pos, end, run.delimiter);
-    if n < run.width {
+    let n = run_length(stream, *pos, end, delim);
+    if n < want {
         return false;
     }
-    let content_start = *pos + run.width;
+    let content_start = *pos + want;
     if content_start >= end {
         return false;
     }
@@ -348,7 +336,7 @@ fn try_run_wrapped(
             return false;
         }
     }
-    match find_closing_run(stream, content_start, end, run.delimiter, run.width) {
+    match find_closing_run(stream, content_start, end, delim, want) {
         Some(close_start) if close_start > content_start => {
             flush(out, text_buf);
             let mut inner_pos = content_start;
@@ -362,8 +350,8 @@ fn try_run_wrapped(
                 &mut inner_buf,
             );
             flush(&mut inner_out, &mut inner_buf);
-            out.push((run.constructor)(merge_adjacent_text(inner_out)));
-            *pos = close_start + run.width;
+            out.push(ctor(merge_adjacent_text(inner_out)));
+            *pos = close_start + want;
             true
         }
         _ => false,
@@ -452,7 +440,7 @@ fn try_image(
     if !safe_resource_url(&src) {
         return false;
     }
-    let (width, after) = parse_image_width(stream, after_link, end);
+    let (width, offset_x, after) = parse_image_attrs(stream, after_link, end);
     flush(out, text_buf);
     let alt = stream.slice(bracket_start, close_bracket).to_string();
     out.push(Inline::Image {
@@ -460,38 +448,53 @@ fn try_image(
         src,
         title,
         width,
+        offset_x,
     });
     *pos = after;
     true
 }
 
-/// Parse Aletheia's optional image display-size extension.
+/// Parse Aletheia's optional image display extension.
 ///
-/// The extension is deliberately tiny and round-trippable, avoiding a
-/// dependency or a separate metadata database:
-/// `![alt](photo.png){width=480}`.
-fn parse_image_width(stream: &CharStream, from: usize, end: usize) -> (Option<u32>, usize) {
+/// Tiny and round-trippable, with no separate metadata store:
+/// `![alt](photo.png){width=480}` or `![alt](photo.png){width=480 x=-120}`
+/// (`x` = horizontal shift from centre, in px). Returns
+/// `(width, offset_x, index_after)`; unrecognised braces are left alone.
+fn parse_image_attrs(stream: &CharStream, from: usize, end: usize) -> (Option<u32>, i32, usize) {
     if stream.char_at(from) != Some('{') {
-        return (None, from);
+        return (None, 0, from);
     }
     let mut close = from + 1;
     while close < end && stream.char_at(close) != Some('}') {
         close += 1;
     }
     if close >= end {
-        return (None, from);
+        return (None, 0, from);
     }
-    let attr = stream.slice(from + 1, close).trim();
-    let value = attr
-        .strip_prefix("width=")
-        .or_else(|| attr.strip_prefix("width ="));
-    let width = value
-        .and_then(|v| v.trim().trim_end_matches("px").parse::<u32>().ok())
-        .filter(|v| (64..=2400).contains(v));
-    if width.is_some() {
-        (width, close + 1)
+    let attr = stream.slice(from + 1, close).to_string();
+    let mut width = None;
+    let mut offset = None;
+    for token in attr.split([' ', ',']).filter(|t| !t.is_empty()) {
+        if let Some(v) = token.strip_prefix("width=") {
+            width = v
+                .trim_end_matches("px")
+                .parse::<u32>()
+                .ok()
+                .filter(|v| (64..=2400).contains(v));
+        } else if let Some(v) = token.strip_prefix("x=") {
+            offset = v
+                .trim_end_matches("px")
+                .parse::<i32>()
+                .ok()
+                .filter(|v| (-4000..=4000).contains(v));
+        } else {
+            return (None, 0, from);
+        }
+    }
+    if width.is_some() || offset.is_some() {
+        (width, offset.unwrap_or(0), close + 1)
     } else {
-        (None, from)
+        (None, 0, from)
     }
 }
 
@@ -599,6 +602,7 @@ fn try_html_tag(
             src,
             title,
             width,
+            offset_x: 0,
         });
         *pos = tag_end;
         return true;
@@ -725,6 +729,7 @@ fn scan_tag_name(
     // Skip over any attributes up to the closing `>`, being careful not to
     // run past a quoted attribute value containing `>`.
     let mut in_quotes: Option<char> = None;
+    let mut self_closing = false;
     while i < end {
         match stream.char_at(i) {
             Some(q @ ('"' | '\'')) => {
@@ -736,7 +741,7 @@ fn scan_tag_name(
                 i += 1;
             }
             Some('>') if in_quotes.is_none() => {
-                let self_closing = stream.slice(start, i).trim_end().ends_with('/');
+                self_closing = stream.slice(start, i).trim_end().ends_with('/');
                 return Some((name, is_closing, i + 1, self_closing));
             }
             Some(_) => i += 1,
@@ -946,6 +951,7 @@ mod tests {
                 src: "img.png".into(),
                 title: None,
                 width: None,
+                offset_x: 0,
             }]
         );
     }
@@ -959,6 +965,7 @@ mod tests {
                 src: "images/photo(2).png".into(),
                 title: None,
                 width: None,
+                offset_x: 0,
             }]
         );
     }
@@ -972,6 +979,7 @@ mod tests {
                 src: "diagram.png".into(),
                 title: None,
                 width: Some(420),
+                offset_x: 0,
             }]
         );
         assert_eq!(
@@ -981,6 +989,7 @@ mod tests {
                 src: "diagram.png".into(),
                 title: None,
                 width: Some(420),
+                offset_x: 0,
             }]
         );
     }

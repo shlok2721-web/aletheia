@@ -98,8 +98,14 @@ pub fn build_tag_table(theme: &Theme) -> TextTagTable {
     // `left_margin + indent`, wrapped lines align under the text. Created in
     // ascending order so deeper levels win on priority.
     for depth in 0..names::MAX_LIST_DEPTH {
-        let hang = 22;
+        let hang = 30;
+        // Explicit tab stop: the tab after the marker must land exactly on
+        // the hanging indent, or the first line drifts right of the
+        // wrapped lines (GTK would use its 8-space default stops).
+        let tabs = pango::TabArray::new(1, true);
+        tabs.set_tab(0, pango::TabAlign::Left, hang);
         add(TextTag::builder()
+            .tabs(tabs)
             .name(names::list(depth))
             .left_margin(hang + 24 * depth as i32 + 4)
             .indent(-hang)
