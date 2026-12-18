@@ -96,6 +96,7 @@ icon_enum! {
     ChevronDown  => "chevron-down",
     ChevronLeft  => "chevron-left",
     ChevronRight => "chevron-right",
+    ChevronUp    => "chevron-up",
     Close        => "close",
     Code         => "code",
     CodeBlock    => "code-block",

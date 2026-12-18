@@ -40,7 +40,6 @@ impl Sidebar {
     pub fn new(state: &SharedState) -> Self {
         let widget = GtkBox::new(Orientation::Vertical, 0);
         widget.add_css_class("al-sidebar");
-        widget.add_css_class("al-ui");
         // Minimum only: the real width comes from the draggable pane handle
         // and is persisted in `ui.conf` (see `AppWindow`).
         widget.set_width_request(MIN_SIDEBAR_WIDTH);

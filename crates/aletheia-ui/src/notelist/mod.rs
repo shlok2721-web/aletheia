@@ -77,7 +77,6 @@ impl NoteList {
     pub fn new(state: &SharedState) -> Self {
         let widget = GtkBox::new(Orientation::Vertical, 0);
         widget.add_css_class("al-note-list-panel");
-        widget.add_css_class("al-ui");
         // Minimum only: the real width comes from the draggable pane handle
         // and is persisted in `ui.conf` (see `AppWindow`).
         widget.set_width_request(MIN_NOTELIST_WIDTH);
@@ -418,12 +417,12 @@ impl NoteList {
     }
 
     fn build_row(&self, note: &Note, is_selected: bool, ws: &Workspace) -> GtkBox {
-        let row = GtkBox::new(Orientation::Vertical, 3);
+        let compact = self.inner.state.ui.borrow().notelist_compact;
+        let row = GtkBox::new(Orientation::Vertical, if compact { 0 } else { 3 });
         row.add_css_class("al-note-row");
         if is_selected {
             row.add_css_class("selected");
         }
-        let compact = self.inner.state.ui.borrow().notelist_compact;
         if compact {
             row.add_css_class("compact");
         }

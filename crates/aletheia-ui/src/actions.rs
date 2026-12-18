@@ -2,9 +2,12 @@
 //!
 //! App-level (work regardless of focus, registered here):
 //! - `Ctrl+Q` quit
-//! - `Ctrl++` / `Ctrl+=` / `Ctrl+Numpad+` — bigger text
-//! - `Ctrl+-` / `Ctrl+Numpad-` — smaller text
-//! - `Ctrl+0` — reset text size
+//! - `Ctrl++` / `Ctrl+=` / `Ctrl+Numpad+` — bigger editor text (panel 3 only)
+//! - `Ctrl+-` / `Ctrl+Numpad-` — smaller editor text
+//! - `Ctrl+0` — reset editor text size
+//!
+//! The top bar and panels 1/2 follow the separate "interface size" in the
+//! settings window and are never touched by these.
 //!
 //! Window-level actions that need the widgets (`win.new-note`,
 //! `win.toggle-sidebar`, `win.toggle-notelist`) are added by
@@ -28,8 +31,9 @@ pub fn install(app: &Application, state: &SharedState) {
     app.add_action(&quit);
     app.set_accels_for_action("app.quit", &["<Ctrl>Q"]);
 
-    // Restore the saved text size now that the display exists.
-    style::apply_ui(&state.ui.borrow());
+    // Restore the saved editor (panel 3) text size now that the display
+    // exists; the interface scale is applied by `style::load`.
+    style::apply_editor_scale(state.ui.borrow().font_scale);
 
     add_zoom_action(
         app,
@@ -61,11 +65,12 @@ fn add_zoom_action(
     {
         let state = state.clone();
         action.connect_activate(move |_, _| {
-            {
+            let scale = {
                 let mut ui = state.ui.borrow_mut();
                 change(&mut ui);
-                style::apply_ui(&ui);
-            }
+                ui.font_scale
+            };
+            style::apply_editor_scale(scale);
             state.save_ui_config();
         });
     }

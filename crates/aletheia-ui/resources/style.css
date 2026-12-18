@@ -35,18 +35,52 @@
 @define-color al_danger         #d0564a;
 @define-color al_chip           #1f1a16;
 
+/* Typeface: Segoe UI everywhere (Light / Regular / Semibold / Bold are all
+ * installed). Applied to every toplevel kind so popovers, tooltips and the
+ * settings window match; monospace widgets set their own family below. */
+window, popover, tooltip, menu {
+  font-family: "Segoe UI", "Segoe UI Variable", "Cantarell", "Noto Sans", sans-serif;
+  font-feature-settings: "kern" 1, "liga" 1, "calt" 1;
+}
+
 window.al-window {
   background-color: @al_bg;
   color: @al_text;
   font-size: 10.5pt;
+  font-weight: 400;
 }
 
-window.al-window button {
-  transition: background-color 120ms ease, color 120ms ease;
+/* One motion language for the whole app: short, eased, colour-only. */
+window.al-window button,
+window.al-window .al-note-row,
+window.al-window .al-notebook-row,
+window.al-window entry,
+window.al-window .al-search-entry,
+window.al-window .al-view-mode-pill {
+  transition: background-color 140ms cubic-bezier(0.2, 0, 0, 1),
+              color 140ms cubic-bezier(0.2, 0, 0, 1),
+              border-color 140ms cubic-bezier(0.2, 0, 0, 1),
+              box-shadow 140ms cubic-bezier(0.2, 0, 0, 1);
 }
 window.al-window label {
   /* labels never grab the highlight colour of the system theme */
   text-shadow: none;
+}
+
+/* Keyboard focus: a crisp accent ring, never a fat system outline. */
+window.al-window button:focus-visible {
+  outline: 2px solid alpha(@al_accent, 0.75);
+  outline-offset: -2px;
+}
+
+/* Text selection in editor / preview. */
+window.al-window selection,
+.al-editor-textview text selection {
+  background-color: alpha(@al_accent, 0.35);
+  color: @al_text;
+}
+window.al-window button:active {
+  opacity: 0.85;
 }
 
 /* ---------------------------------------------------------------------
@@ -56,12 +90,13 @@ window.al-window label {
 .al-titlebar {
   background-color: @al_bg;
   border-bottom: 1px solid @al_border;
-  padding: 2px 8px;
-  min-height: 38px;
+  padding: 2px 10px;
+  min-height: 40px;
 }
 
 .al-titlebar-title {
   font-weight: 600;
+  letter-spacing: 0.01em;
   color: @al_text;
   font-size: 10.5pt;
 }
@@ -72,14 +107,17 @@ window.al-window label {
   border-radius: 999px;
   padding: 1px 9px;
   font-size: 8.5pt;
+  font-weight: 600;
+  border: 1px solid @al_border;
 }
 
 .al-new-note-button {
   background-color: @al_accent;
   color: #1a0f0a;
-  border-radius: 7px;
-  padding: 5px 14px;
+  border-radius: 8px;
+  padding: 5px 16px;
   font-weight: 600;
+  box-shadow: 0 1px 0 alpha(#ffffff, 0.18) inset, 0 1px 2px alpha(#000000, 0.35);
 }
 .al-new-note-button:hover {
   background-color: shade(@al_accent, 1.08);
@@ -90,7 +128,7 @@ window.al-window label {
 
 .al-titlebar-icon-button {
   background: transparent;
-  border-radius: 6px;
+  border-radius: 7px;
   padding: 5px;
   min-width: 16px;
   min-height: 16px;
@@ -137,14 +175,14 @@ window.al-window label {
   color: @al_text_faint;
   font-size: 8pt;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  padding: 10px 12px 4px 12px;
+  letter-spacing: 0.09em;
+  padding: 12px 12px 4px 12px;
 }
 
 .al-notebook-row {
-  padding: 5px 10px;
-  margin: 1px 6px 1px 0;
-  border-radius: 7px;
+  padding: 6px 10px;
+  margin: 1px 6px 1px 4px;
+  border-radius: 8px;
   color: @al_text_muted;
 }
 .al-notebook-row:hover {
@@ -161,6 +199,7 @@ window.al-window label {
 
 .al-notebook-name {
   color: @al_text;
+  font-weight: 400;
 }
 
 .al-notebook-count {
@@ -178,7 +217,7 @@ window.al-window label {
 }
 
 .al-note-list-header {
-  padding: 10px 14px 6px 14px;
+  padding: 12px 14px 8px 14px;
   border-bottom: 1px solid @al_border_soft;
 }
 
@@ -189,7 +228,7 @@ window.al-window label {
 }
 
 .al-note-row {
-  padding: 10px 14px 10px 11px;
+  padding: 11px 14px 11px 11px;
   border-left: 3px solid transparent;
   border-bottom: 1px solid @al_border_soft;
 }
@@ -203,7 +242,7 @@ window.al-window label {
 
 .al-note-row-title {
   color: @al_text;
-  font-weight: 500;
+  font-weight: 600;
 }
 .al-note-row.selected .al-note-row-title {
   color: @al_accent;
@@ -212,6 +251,17 @@ window.al-window label {
 .al-note-row-time {
   color: @al_text_faint;
   font-size: 8.5pt;
+}
+
+/* Compact view (settings toggle): title + time only. */
+.al-note-row.compact {
+  padding: 5px 14px 5px 11px;
+}
+.al-note-row.compact .al-note-row-title {
+  font-weight: 400;
+}
+.al-note-row.compact.selected .al-note-row-title {
+  font-weight: 600;
 }
 
 /* ---------------------------------------------------------------------
@@ -232,7 +282,8 @@ window.al-window label {
 
 .al-editor-title-entry {
   font-size: 19pt;
-  font-weight: 700;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   color: @al_text;
   background: transparent;
   border: none;
@@ -243,11 +294,14 @@ window.al-window label {
   background-color: @al_bg_raised;
   color: @al_text_muted;
   border-radius: 999px;
-  padding: 3px 12px;
+  padding: 3px 13px;
   font-size: 9pt;
+  font-weight: 600;
+  border: 1px solid transparent;
 }
 .al-view-mode-pill:hover {
   color: @al_text;
+  border-color: @al_border;
 }
 
 .al-editor-textview {
@@ -267,7 +321,7 @@ window.al-window label {
 
 .al-toolbar-button {
   background: transparent;
-  border-radius: 6px;
+  border-radius: 7px;
   padding: 6px;
   min-width: 16px;
   min-height: 16px;
@@ -291,31 +345,49 @@ window.al-window label {
 .al-search-entry {
   background-color: @al_bg_raised;
   border: 1px solid @al_border;
-  border-radius: 7px;
+  border-radius: 8px;
   color: @al_text;
   padding: 5px 10px;
 }
+.al-search-entry:hover {
+  border-color: alpha(@al_text_muted, 0.45);
+}
 .al-search-entry:focus-within {
   border-color: @al_accent;
+  box-shadow: 0 0 0 3px alpha(@al_accent, 0.18);
 }
 
+/* Slim overlay scrollbars that widen under the pointer. */
 scrollbar {
   background-color: transparent;
+  border: none;
 }
 scrollbar slider {
-  background-color: @al_bg_raised;
+  background-color: alpha(@al_text_muted, 0.28);
   border-radius: 999px;
-  min-width: 6px;
-  min-height: 6px;
+  min-width: 5px;
+  min-height: 5px;
+  transition: background-color 140ms ease, min-width 140ms ease, min-height 140ms ease;
 }
-scrollbar slider:hover {
-  background-color: @al_text_faint;
+scrollbar:hover slider {
+  background-color: alpha(@al_text_muted, 0.50);
+  min-width: 7px;
+  min-height: 7px;
+}
+scrollbar slider:active {
+  background-color: @al_accent;
 }
 
 tooltip {
   background-color: @al_bg_raised;
   color: @al_text;
-  border-radius: 6px;
+  border: 1px solid @al_border;
+  border-radius: 7px;
+  box-shadow: 0 4px 14px alpha(#000000, 0.45);
+}
+tooltip label {
+  padding: 2px 4px;
+  font-size: 9.5pt;
 }
 
 /* ---------------------------------------------------------------------
@@ -349,14 +421,15 @@ window.al-edit-ui paned > separator.wide {
 popover.al-context-menu > contents {
   background-color: @al_bg_raised;
   border: 1px solid @al_border;
-  border-radius: 8px;
-  padding: 4px;
+  border-radius: 10px;
+  padding: 5px;
+  box-shadow: 0 8px 24px alpha(#000000, 0.50);
 }
 button.al-context-item {
   background: transparent;
   color: @al_text;
-  border-radius: 5px;
-  padding: 5px 12px;
+  border-radius: 6px;
+  padding: 6px 12px;
   min-height: 0;
 }
 button.al-context-item:hover {
@@ -370,7 +443,7 @@ window.al-dialog {
 }
 .al-dialog-title {
   font-weight: 600;
-  font-size: 11pt;
+  font-size: 12pt;
 }
 
 
@@ -419,9 +492,10 @@ button.al-tag-chip {
   color: @al_accent;
   border: 1px solid @al_accent_soft;
   border-radius: 999px;
-  padding: 1px 10px;
+  padding: 2px 11px;
   min-height: 0;
   font-size: 9pt;
+  font-weight: 600;
 }
 button.al-tag-chip:hover {
   background-color: @al_accent_soft;
@@ -445,6 +519,7 @@ button.al-tag-add:hover {
 }
 .al-editor-preview {
   font-size: 11.5pt;
+  font-weight: 400;
 }
 
 .al-editor-search-row {
@@ -508,8 +583,17 @@ popover.al-context-menu entry {
 
 /* Dialog buttons. */
 window.al-dialog button {
-  border-radius: 7px;
-  padding: 5px 14px;
+  border-radius: 8px;
+  padding: 6px 16px;
+  font-weight: 600;
+}
+window.al-dialog button.suggested-action {
+  background-color: @al_accent;
+  color: #1a0f0a;
+  border: none;
+}
+window.al-dialog button.suggested-action:hover {
+  background-color: shade(@al_accent, 1.08);
 }
 
 
@@ -624,3 +708,229 @@ label.al-keycap-plus {
   color: @al_text_faint;
   font-size: 8pt;
 }
+
+
+/* =====================================================================
+ * PREMIUM LAYER — depth, rhythm and rendering details. Everything below
+ * only refines what is declared above (later rules win at equal
+ * specificity), so it can be tuned or deleted without breaking layout.
+ * =================================================================== */
+
+/* --- reading rhythm: Pango line-height gives the preview and source a
+ *     calm, editorial leading (GTK >= 4.6). */
+.al-editor-preview {
+  line-height: 1.6;
+}
+.al-editor-source {
+  line-height: 1.5;
+  letter-spacing: 0;
+}
+.al-note-row-preview {
+  line-height: 1.35;
+}
+
+/* --- hairlines: 1px lines made of translucent white so they stay crisp
+ *     and adapt to whatever panel colour the user picked. */
+.al-titlebar {
+  border-bottom-color: alpha(#ffffff, 0.07);
+  box-shadow: 0 1px 0 alpha(#000000, 0.45);
+}
+.al-sidebar,
+.al-icon-rail,
+.al-note-list-panel {
+  border-right-color: alpha(#ffffff, 0.07);
+}
+.al-editor-toolbar-scroller,
+.al-editor-toolbar {
+  border-top-color: alpha(#ffffff, 0.07);
+}
+
+/* --- raised surfaces: faint top highlight + soft contact shadow. */
+.al-new-note-button {
+  background-image: linear-gradient(to bottom, shade(@al_accent, 1.10), @al_accent);
+  border: 1px solid shade(@al_accent, 0.82);
+  box-shadow: 0 1px 0 alpha(#ffffff, 0.22) inset, 0 1px 3px alpha(#000000, 0.40);
+}
+.al-new-note-button:hover {
+  background-image: linear-gradient(to bottom, shade(@al_accent, 1.18), shade(@al_accent, 1.06));
+}
+.al-new-note-button:active {
+  background-image: linear-gradient(to bottom, shade(@al_accent, 0.90), shade(@al_accent, 0.96));
+  box-shadow: 0 1px 2px alpha(#000000, 0.45) inset;
+}
+
+.al-version-badge,
+.al-view-mode-pill {
+  background-image: linear-gradient(to bottom, alpha(#ffffff, 0.045), alpha(#ffffff, 0));
+}
+
+/* --- selection: soft wash + crisp accent bar, rows glide between states. */
+.al-note-row {
+  border-left-width: 3px;
+}
+.al-note-row.selected {
+  background-image: linear-gradient(to right, alpha(@al_accent, 0.10), alpha(@al_accent, 0.02));
+}
+.al-notebook-row.selected {
+  box-shadow: 0 0 0 1px alpha(@al_accent, 0.18) inset;
+}
+.al-notebook-row:hover,
+.al-note-row:hover {
+  background-image: linear-gradient(to right, alpha(#ffffff, 0.035), alpha(#ffffff, 0.015));
+}
+.al-note-row.selected:hover {
+  background-image: linear-gradient(to right, alpha(@al_accent, 0.14), alpha(@al_accent, 0.04));
+}
+
+/* --- icon buttons: round, tactile, with a pressed state. */
+.al-titlebar-icon-button:hover,
+.al-toolbar-button:hover {
+  background-color: alpha(#ffffff, 0.07);
+}
+.al-titlebar-icon-button:active,
+.al-toolbar-button:active {
+  background-color: alpha(#ffffff, 0.12);
+}
+.al-titlebar-icon-button.toggled,
+.al-toolbar-button.toggled {
+  box-shadow: 0 0 0 1px alpha(@al_accent, 0.28) inset;
+}
+
+/* --- entries: no GTK theme bevel, accent glow on focus. */
+entry,
+searchentry {
+  min-height: 0;
+  outline: none;
+}
+entry.al-search-entry,
+searchentry.al-search-entry {
+  background-image: none;
+  box-shadow: 0 1px 0 alpha(#000000, 0.30) inset;
+}
+searchentry.al-search-entry:focus-within,
+entry.al-search-entry:focus-within {
+  box-shadow: 0 0 0 3px alpha(@al_accent, 0.18);
+}
+.al-editor-title-entry,
+.al-editor-title-entry:focus {
+  box-shadow: none;
+  outline: none;
+  background-image: none;
+}
+
+/* --- scroll edges: drop the harsh default shadows; content just fades. */
+scrolledwindow undershoot.top,
+scrolledwindow undershoot.bottom,
+scrolledwindow undershoot.left,
+scrolledwindow undershoot.right,
+scrolledwindow overshoot.top,
+scrolledwindow overshoot.bottom,
+scrolledwindow overshoot.left,
+scrolledwindow overshoot.right {
+  background: none;
+  box-shadow: none;
+}
+
+/* --- popovers: layered shadow reads as floating, not pasted on. */
+popover > arrow {
+  background: none;
+  border: none;
+}
+popover > contents {
+  border-radius: 10px;
+}
+popover.al-context-menu > contents {
+  background-image: linear-gradient(to bottom, alpha(#ffffff, 0.03), alpha(#ffffff, 0));
+  box-shadow:
+    0 0 0 1px alpha(#000000, 0.55),
+    0 2px 6px alpha(#000000, 0.35),
+    0 12px 32px alpha(#000000, 0.45);
+}
+button.al-context-item:active {
+  background-color: alpha(@al_accent, 0.22);
+}
+
+/* --- dialogs & settings window: same surface language as the app. */
+window.al-dialog {
+  border-radius: 12px;
+}
+window.al-dialog entry {
+  background-color: @al_bg_raised;
+  border: 1px solid @al_border;
+  border-radius: 8px;
+  padding: 6px 10px;
+  color: @al_text;
+}
+window.al-dialog entry:focus-within {
+  border-color: @al_accent;
+  box-shadow: 0 0 0 3px alpha(@al_accent, 0.18);
+}
+window.al-dialog button:not(.suggested-action) {
+  background-color: @al_bg_raised;
+  background-image: none;
+  border: 1px solid @al_border;
+  color: @al_text;
+}
+window.al-dialog button:not(.suggested-action):hover {
+  border-color: alpha(@al_text_muted, 0.55);
+}
+
+switch {
+  border-radius: 999px;
+  transition: background-color 160ms ease;
+}
+switch:checked {
+  background-color: @al_accent;
+  background-image: none;
+}
+switch slider {
+  border-radius: 999px;
+  box-shadow: 0 1px 3px alpha(#000000, 0.45);
+}
+scale trough {
+  min-height: 4px;
+  border-radius: 999px;
+}
+scale highlight {
+  background-color: @al_accent;
+  border-radius: 999px;
+}
+scale slider {
+  min-width: 16px;
+  min-height: 16px;
+  border-radius: 999px;
+  box-shadow: 0 1px 4px alpha(#000000, 0.5);
+  transition: box-shadow 140ms ease;
+}
+scale slider:hover,
+scale slider:active {
+  box-shadow: 0 0 0 4px alpha(@al_accent, 0.22), 0 1px 4px alpha(#000000, 0.5);
+}
+stacksidebar row:selected {
+  background-color: alpha(@al_accent, 0.16);
+  color: @al_accent;
+}
+
+/* --- find bar: the three icon buttons sit as a tidy cluster. */
+.al-editor-search-row button {
+  border-radius: 7px;
+  min-width: 28px;
+  min-height: 28px;
+}
+
+/* --- keycaps: slightly more physical. */
+label.al-keycap {
+  box-shadow: 0 1px 0 alpha(#000000, 0.5);
+  font-weight: 600;
+}
+
+/* --- images & tables in rendered notes: soft lift. */
+.al-render-image {
+  box-shadow: 0 2px 10px alpha(#000000, 0.35);
+}
+scrolledwindow.al-render-table-frame {
+  box-shadow: 0 1px 0 alpha(#ffffff, 0.04) inset, 0 2px 10px alpha(#000000, 0.25);
+}
+
+/* --- reduce-motion friendliness: GTK honours gtk-enable-animations, and
+ *     transitions above are all <= 160ms colour fades. */

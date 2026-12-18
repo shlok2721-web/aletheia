@@ -33,13 +33,19 @@ thread_local! {
 
 type Field = (&'static str, fn(&mut UiConfig) -> &mut String);
 
-const FIELDS: [Field; 5] = [
-    ("Accent", |c| &mut c.accent),
+const FIELDS: [Field; 8] = [
+    ("Accent (all panels)", |c| &mut c.accent),
     ("Top bar", |c| &mut c.bg_topbar),
     ("Panel 1 (folders)", |c| &mut c.bg_panel1),
     ("Panel 2 (notes)", |c| &mut c.bg_panel2),
     ("Panel 3 (editor)", |c| &mut c.bg_panel3),
+    ("Accent · panel 1", |c| &mut c.accent_panel1),
+    ("Accent · panel 2", |c| &mut c.accent_panel2),
+    ("Accent · panel 3", |c| &mut c.accent_panel3),
 ];
+
+/// Index of the first per-panel accent row in [`FIELDS`].
+const PANEL_ACCENT_ROW: usize = 5;
 
 fn to_hex(c: &gdk::RGBA) -> String {
     let b = |v: f32| (v * 255.0).round() as u8;
@@ -118,6 +124,8 @@ pub fn open_page(
         grid.attach(&entry, 1, row, 1, 1);
         grid.attach(&button, 2, row, 1, 1);
 
+        let is_main_accent = row == 0;
+        let pairs2 = pairs.clone();
         let (field, apply2, button2) = (*field, apply.clone(), button.clone());
         entry.connect_changed(move |e| {
             let t = e.text().to_ascii_lowercase();
@@ -130,6 +138,12 @@ pub fn open_page(
                     }
                 }
                 apply2(&|c| *field(c) = t.clone());
+                // The main accent cascades into the per-panel accents.
+                if is_main_accent {
+                    for (entry, _) in pairs2.borrow().iter().skip(PANEL_ACCENT_ROW) {
+                        entry.set_text(&t);
+                    }
+                }
             }
         });
         let entry2 = entry.clone();

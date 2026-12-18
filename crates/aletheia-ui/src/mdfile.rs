@@ -42,7 +42,7 @@ pub fn open_file(app: &gtk::Application, file: &gio::File) {
         .build();
 
     // Rendered view.
-    let preview = MarkdownBuffer::new(Theme::dark_with_accent(&cfg.borrow().accent));
+    let preview = MarkdownBuffer::new(Theme::dark_with_accent(&cfg.borrow().accent_panel3));
     let view = gtk::TextView::builder()
         .buffer(preview.buffer())
         .editable(false)

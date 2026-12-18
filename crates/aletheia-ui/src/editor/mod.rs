@@ -191,15 +191,15 @@ impl EditorPane {
         let find_count = Label::new(Some("No matches"));
         find_count.add_css_class("al-editor-search-count");
         find_row.append(&find_count);
-        let find_previous = gtk::Button::with_label("↑");
-        find_previous.set_tooltip_text(Some("Previous match (Shift+Enter)"));
-        find_row.append(&find_previous);
-        let find_next = gtk::Button::with_label("↓");
-        find_next.set_tooltip_text(Some("Next match (Enter)"));
-        find_row.append(&find_next);
-        let find_close = gtk::Button::with_label("×");
-        find_close.set_tooltip_text(Some("Close find (Esc)"));
-        find_row.append(&find_close);
+        let find_previous = IconButton::with_size(IconName::ChevronUp, 14);
+        find_previous.set_tooltip("Previous match (Shift+Enter)");
+        find_row.append(&find_previous.widget);
+        let find_next = IconButton::with_size(IconName::ChevronDown, 14);
+        find_next.set_tooltip("Next match (Enter)");
+        find_row.append(&find_next.widget);
+        let find_close = IconButton::with_size(IconName::Close, 14);
+        find_close.set_tooltip("Close find (Esc)");
+        find_row.append(&find_close.widget);
         find_row.set_visible(false);
         widget.append(&find_row);
 
@@ -227,7 +227,9 @@ impl EditorPane {
             .child(&source_view)
             .build();
 
-        let preview = MarkdownBuffer::new(Theme::dark_with_accent(&state.ui.borrow().accent));
+        let preview = MarkdownBuffer::new(Theme::dark_with_accent(
+            &state.ui.borrow().accent_panel3,
+        ));
         let (preview_search_tag, preview_active_search_tag) =
             add_search_tags(preview.buffer(), "al-preview-find");
         let preview_view = TextView::builder()
@@ -343,7 +345,7 @@ impl EditorPane {
         this.wire_title_entry(state);
         this.wire_toolbar();
         this.wire_keys();
-        this.wire_note_search(&find_previous, &find_next, &find_close);
+        this.wire_note_search(&find_previous.widget, &find_next.widget, &find_close.widget);
         this.wire_preview_links();
         this.wire_toolbar_state();
         this.wire_header_buttons(

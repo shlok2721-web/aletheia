@@ -239,3 +239,31 @@ session.
   the largest file in the workspace; if it grows substantially, consider
   splitting autosave/toolbar-wiring/view-mode-toggling into their own
   submodules the way `editor/toolbar.rs` already is.
+
+## UI polish pass (NOT compiled)
+
+- Font: Segoe UI (Light/Regular/Semibold/Bold) via `style.css` on
+  `window, popover, tooltip, menu`; monospace widgets keep their own family.
+- `style.rs`: the `gtk-xft-dpi` zoom + `al-ui` class hack is gone. Scaling is
+  now two scoped providers (`apply_interface_scale` for top bar/panels 1-2,
+  `apply_editor_scale` for panel 3) driven by the explicit
+  `INTERFACE_SCALE_RULES` / `EDITOR_SCALE_RULES` tables. **When you add a
+  `font-size` in `style.css`, add the selector to the matching table.**
+  Absolute `size_points` tags in render-gtk (gap/code-block spacers) no
+  longer follow Ctrl +/-.
+- Per-panel accents (`accent_panel1..3` in `ui.conf`, default = `accent`),
+  scoped CSS in `panel_accent_css`; settings window has the extra rows.
+- CSS: shared eased transitions, accent focus rings, hairline borders,
+  slim scrollbars, tooltip/menu shadows, compact note-row styling.
+- Pane-width code intentionally untouched (widths are fixed).
+
+### Icons + rendering (same pass, NOT compiled)
+- New app logo: `aletheia-icons/assets/icons/svg/app-logo.svg` now embeds the
+  512px master (crisp on HiDPI); hicolor PNG/SVG set + `.desktop` from the
+  diverged branch added under `aletheia-app/data/`. `main.rs` registers the
+  icon search path and `Window::set_default_icon_name`.
+- New `ChevronUp` icon (svg + svg-accent + gresource xml + enum); find bar uses
+  `IconButton`s instead of the ↑ ↓ × text glyphs.
+- `style::tune_text_rendering`: greyscale AA, hintslight, dark preference.
+- `style.css` bottom section "PREMIUM LAYER" (line-height, hairlines, gradients,
+  focus glow, switch/scale styling); safe to delete as a unit.

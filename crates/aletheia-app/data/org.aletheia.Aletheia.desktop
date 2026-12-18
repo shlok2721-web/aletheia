@@ -7,9 +7,8 @@ Icon=org.aletheia.Aletheia
 Terminal=false
 Categories=Office;TextEditor;
 MimeType=text/markdown;text/x-markdown;
-# TODO (HANDOFF.md): generate real app icon assets at the required sizes
-# (16..512px + scalable) from assets in aletheia-icons/assets/icons and
-# install this .desktop file + icons via the eventual packaging step
-# (flatpak manifest / distro package / meson install rules). Not needed
-# to build and run the app from `cargo run`, only for a proper installed
-# desktop integration.
+StartupWMClass=org.aletheia.Aletheia
+# Icon assets live in data/icons/hicolor/<size>x<size>/apps/ and
+# data/icons/hicolor/scalable/apps/ (16..512px + a scalable fallback,
+# generated from data/icons/icon-source-transparent.png). Packaging must copy
+# this file to .../applications/ and icons/hicolor to .../icons/hicolor/.

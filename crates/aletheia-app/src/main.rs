@@ -36,6 +36,19 @@ use std::rc::Rc;
 const APP_ID: &str = "org.aletheia.Aletheia";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Make the window / taskbar / alt-tab icon the real Aletheia logo.
+///
+/// Installed builds find it through the normal hicolor theme; for
+/// `cargo run` we additionally point the icon theme at `data/icons` inside
+/// the source tree, so the right icon shows up without installing anything.
+fn register_app_icon() {
+    if let Some(display) = gtk::gdk::Display::default() {
+        let theme = gtk::IconTheme::for_display(&display);
+        theme.add_search_path(concat!(env!("CARGO_MANIFEST_DIR"), "/data/icons"));
+    }
+    gtk::Window::set_default_icon_name(APP_ID);
+}
+
 fn main() -> glib::ExitCode {
     env_logger::init();
     log::info!("starting Aletheia v{VERSION}");
@@ -71,6 +84,7 @@ fn main() -> glib::ExitCode {
 
     app.connect_startup(|_app| {
         aletheia_icons::register();
+        register_app_icon();
         aletheia_ui::style::load();
     });
 
