@@ -41,7 +41,12 @@ pub const DEFAULT_ACCENT: &str = "#d9905a";
 pub const THEME_REV: u32 = 2;
 
 /// Reading-column presets for the editor (0 = use the full pane width).
-pub const CONTENT_WIDTHS: [(i32, &str); 4] = [(0, "Full"), (1240, "Wide"), (1040, "Medium"), (860, "Narrow")];
+pub const CONTENT_WIDTHS: [(i32, &str); 4] = [
+    (0, "Full"),
+    (1240, "Wide"),
+    (1040, "Medium"),
+    (860, "Narrow"),
+];
 pub const DEFAULT_CONTENT_WIDTH: i32 = 1040;
 
 /// Horizontal alignment of rendered headings / body text.
