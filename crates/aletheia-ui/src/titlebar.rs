@@ -49,7 +49,7 @@ impl Titlebar {
         let logo = gtk::Image::from_resource(
             &IconName::AppLogo.resource_path(aletheia_icons::IconVariant::Default),
         );
-        logo.set_pixel_size(18);
+        logo.set_pixel_size(20);
         handle_inner.append(&logo);
 
         let title = Label::builder()
@@ -86,6 +86,8 @@ impl Titlebar {
         fullscreen_button.set_css_classes(&["al-titlebar-icon-button"]);
         fullscreen_button.set_tooltip("Fullscreen (F11)");
         icon_row.append(&fullscreen_button.widget);
+        icon_row.set_valign(gtk::Align::Center);
+        icon_row.set_margin_end(6);
         widget.append(&icon_row);
 
         let new_note_button = gtk::Button::builder()
@@ -93,6 +95,9 @@ impl Titlebar {
             .tooltip_text("New note (Ctrl+N)")
             .css_classes(["al-new-note-button"])
             .build();
+        new_note_button.set_valign(gtk::Align::Center);
+        new_note_button.set_margin_start(2);
+        new_note_button.set_margin_end(10);
         widget.append(&new_note_button);
 
         // Window controls (minimize/maximize/close). We draw these

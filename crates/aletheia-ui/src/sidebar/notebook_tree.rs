@@ -402,10 +402,16 @@ impl NotebookTree {
         state: &SharedState,
     ) -> GtkBox {
         let row = GtkBox::new(Orientation::Horizontal, 6);
-        row.set_margin_start(10 + (depth as i32) * 16);
         row.add_css_class("al-notebook-row");
         if is_selected {
             row.add_css_class("selected");
+        }
+        // Nesting is an inner spacer (not a margin) so the hover / selected
+        // wash always spans the whole row. 6px of it is the box spacing.
+        if depth > 0 {
+            let indent = GtkBox::new(Orientation::Horizontal, 0);
+            indent.set_size_request((depth as i32) * 16 - 6, 1);
+            row.append(&indent);
         }
 
         if has_children {

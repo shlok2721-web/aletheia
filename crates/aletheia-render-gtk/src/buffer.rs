@@ -134,6 +134,35 @@ impl MarkdownBuffer {
         *self.on_image_resized.borrow_mut() = Some(Rc::new(handler));
     }
 
+    /// Choose how headings and body text are aligned. Tags are live objects,
+    /// so this restyles the open note instantly without a re-render.
+    ///
+    /// * headings follow `heading`;
+    /// * paragraphs follow `body`;
+    /// * lists and quotes stay left-aligned (a centred bullet list reads
+    ///   badly) unless `body` is [`gtk::Justification::Fill`];
+    /// * code blocks are always left-aligned.
+    pub fn set_alignment(&self, heading: gtk::Justification, body: gtk::Justification) {
+        let set = |name: &str, j: gtk::Justification| {
+            if let Some(tag) = self.tag_table.lookup(name) {
+                tag.set_property("justification", j);
+            }
+        };
+        set(names::BODY, body);
+        for level in 1..=6u8 {
+            set(&names::heading(level), heading);
+        }
+        let block = if body == gtk::Justification::Fill {
+            gtk::Justification::Fill
+        } else {
+            gtk::Justification::Left
+        };
+        for depth in 0..names::MAX_LIST_DEPTH {
+            set(&names::list(depth), block);
+        }
+        set(names::BLOCKQUOTE, block);
+    }
+
     /// Re-render this buffer's contents from `source` (raw Markdown).
     /// Parsing (`aletheia_markdown::parse_document`) happens inside this
     /// call so callers never need to depend on `aletheia-markdown`

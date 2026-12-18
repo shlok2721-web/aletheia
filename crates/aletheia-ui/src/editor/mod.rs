@@ -16,6 +16,7 @@ mod format;
 mod toolbar;
 pub use toolbar::{Action, Toolbar};
 
+use crate::config::TextAlign;
 use crate::state::{SharedState, ViewMode};
 use crate::widgets::{danger_menu_item, menu_heading, menu_item, IconButton};
 use aletheia_core::{NoteId, TagId};
@@ -33,6 +34,9 @@ use std::rc::Rc;
 /// How long to wait after the last keystroke before persisting to
 /// `aletheia-storage` and re-indexing for search.
 const AUTOSAVE_DEBOUNCE_MS: u32 = 400;
+
+/// Horizontal gutter of the editor pane (header, source and preview).
+const SIDE_MARGIN: i32 = 28;
 
 struct Inner {
     state: SharedState,
@@ -64,6 +68,8 @@ struct Inner {
     source_active_search_tag: gtk::TextTag,
     preview_search_tag: gtk::TextTag,
     preview_active_search_tag: gtk::TextTag,
+    /// `(pane width, content width)` last applied by `fit_column`.
+    col_state: Cell<(i32, i32)>,
     current_note: RefCell<Option<NoteId>>,
     autosave_source: RefCell<Option<glib::SourceId>>,
     /// Guards against the programmatic `source_buffer.set_text(...)` done
@@ -102,11 +108,11 @@ fn add_search_tags(buffer: &TextBuffer, name: &str) -> (gtk::TextTag, gtk::TextT
     let table = buffer.tag_table();
     let matches = gtk::TextTag::builder()
         .name(format!("{name}-match"))
-        .background("#5a4a25")
+        .background("#4a4226")
         .build();
     let active = gtk::TextTag::builder()
         .name(format!("{name}-active"))
-        .background("#a56c1c")
+        .background("#80652a")
         .build();
     table.add(&matches);
     table.add(&active);
@@ -121,9 +127,9 @@ impl EditorPane {
 
         // --- header: breadcrumb, view-mode + icon row ---------------------
         let header = GtkBox::new(Orientation::Vertical, 4);
-        header.set_margin_top(14);
-        header.set_margin_start(20);
-        header.set_margin_end(20);
+        header.set_margin_top(12);
+        header.set_margin_start(SIDE_MARGIN);
+        header.set_margin_end(SIDE_MARGIN - 8);
 
         let top_row = GtkBox::new(Orientation::Horizontal, 4);
         let breadcrumb = Label::builder()
@@ -204,7 +210,7 @@ impl EditorPane {
         widget.append(&find_row);
 
         let sep = gtk::Separator::new(Orientation::Horizontal);
-        sep.add_css_class("al-toolbar-separator");
+        sep.add_css_class("al-header-rule");
         widget.append(&sep);
 
         // --- body: stack of [source] / [preview] / [empty state] ----------
@@ -215,10 +221,10 @@ impl EditorPane {
         let source_view = TextView::builder()
             .buffer(&source_buffer)
             .wrap_mode(gtk::WrapMode::WordChar)
-            .top_margin(16)
-            .bottom_margin(24)
-            .left_margin(20)
-            .right_margin(20)
+            .top_margin(20)
+            .bottom_margin(32)
+            .left_margin(SIDE_MARGIN)
+            .right_margin(SIDE_MARGIN)
             .pixels_below_lines(2)
             .css_classes(["al-editor-textview", "al-editor-source"])
             .build();
@@ -227,8 +233,9 @@ impl EditorPane {
             .child(&source_view)
             .build();
 
-        let preview =
-            MarkdownBuffer::new(Theme::dark_with_accent(&state.ui.borrow().accent_panel3));
+        let preview = MarkdownBuffer::new(Theme::dark_with_accent(
+            &state.ui.borrow().accent_panel3,
+        ));
         let (preview_search_tag, preview_active_search_tag) =
             add_search_tags(preview.buffer(), "al-preview-find");
         let preview_view = TextView::builder()
@@ -236,10 +243,10 @@ impl EditorPane {
             .editable(false)
             .cursor_visible(false)
             .wrap_mode(gtk::WrapMode::WordChar)
-            .top_margin(16)
-            .bottom_margin(24)
-            .left_margin(20)
-            .right_margin(20)
+            .top_margin(20)
+            .bottom_margin(32)
+            .left_margin(SIDE_MARGIN)
+            .right_margin(SIDE_MARGIN)
             .pixels_below_lines(4)
             .css_classes(["al-editor-textview", "al-editor-preview"])
             .build();
@@ -273,6 +280,9 @@ impl EditorPane {
 
         // --- bottom toolbar (scrolls sideways on narrow windows) -------------
         let toolbar = Toolbar::new();
+        // Centre the formatting groups when there is room (it still scrolls
+        // sideways on a narrow pane).
+        toolbar.widget.set_halign(Align::Center);
         let toolbar_scroller = ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Automatic)
             .vscrollbar_policy(gtk::PolicyType::Never)
@@ -315,6 +325,7 @@ impl EditorPane {
                 source_active_search_tag,
                 preview_search_tag,
                 preview_active_search_tag,
+                col_state: Cell::new((-1, -1)),
                 current_note: RefCell::new(None),
                 autosave_source: RefCell::new(None),
                 suppress_change_handler: Cell::new(false),
@@ -356,6 +367,23 @@ impl EditorPane {
             &full_btn,
         );
 
+        // Alignment + reading column from the saved settings, and keep the
+        // column centred as the pane is resized (window, pane drag, collapse).
+        let ui_now = state.ui.borrow().clone();
+        this.apply_appearance(&ui_now);
+        {
+            let weak = Rc::downgrade(&this.inner);
+            this.inner.widget.add_tick_callback(move |w, _| {
+                match weak.upgrade() {
+                    Some(inner) => {
+                        EditorPane { inner }.fit_column(w.width());
+                        glib::ControlFlow::Continue
+                    }
+                    None => glib::ControlFlow::Break,
+                }
+            });
+        }
+
         // Make the stack / pill / toolbar agree with the initial mode.
         let initial_mode = *state.view_mode.borrow();
         this.apply_view_mode(initial_mode, state);
@@ -365,6 +393,59 @@ impl EditorPane {
 
     pub fn widget(&self) -> &GtkBox {
         &self.inner.widget
+    }
+
+    /// Apply the alignment settings (headings, body text, note title) and
+    /// refresh the reading column. Called at start-up and whenever the
+    /// settings window changes one of them.
+    pub fn apply_appearance(&self, ui: &crate::config::UiConfig) {
+        let inner = &self.inner;
+        inner
+            .preview
+            .set_alignment(ui.heading_align.justification(), ui.text_align.justification());
+        // The title and tag chips follow the heading alignment.
+        let heading = match ui.heading_align {
+            TextAlign::Justify => TextAlign::Left,
+            a => a,
+        };
+        inner.title_entry.set_alignment(heading.xalign());
+        inner.tags_row.set_halign(heading.halign());
+        // Force `fit_column` to recompute even if the width did not change.
+        inner.col_state.set((-1, -1));
+        self.fit_column(inner.widget.width());
+    }
+
+    /// Centre the title, tags and both text views in a column of at most
+    /// `content_width` px. Margins are only touched when the pane width or
+    /// the setting actually changes, so this is cheap to call every frame.
+    fn fit_column(&self, pane_width: i32) {
+        let inner = &self.inner;
+        let Ok(ui) = inner.state.ui.try_borrow() else {
+            return;
+        };
+        let content = ui.content_width;
+        drop(ui);
+        if pane_width <= 0 || inner.col_state.get() == (pane_width, content) {
+            return;
+        }
+        inner.col_state.set((pane_width, content));
+        // Space on each side of the column, beyond the normal gutter.
+        let extra = if content <= 0 {
+            0
+        } else {
+            ((pane_width - content) / 2 - SIDE_MARGIN).max(0)
+        };
+        inner.title_entry.set_margin_start(extra);
+        // The header's end gutter is 8px narrower than the text views' (so the
+        // icon buttons' padding lines up); make it up here.
+        inner.title_entry.set_margin_end(extra + 8);
+        inner.tags_row.set_margin_start(extra);
+        inner.tags_row.set_margin_end(extra + 8);
+        let side = SIDE_MARGIN + extra;
+        for view in [&inner.source_view, &inner.preview_view] {
+            view.set_left_margin(side);
+            view.set_right_margin(side);
+        }
     }
 
     // --- callbacks to the window ---------------------------------------

@@ -46,10 +46,10 @@ impl Sidebar {
 
         // --- header row: collapse + search -----------------------------
         let header = GtkBox::new(Orientation::Horizontal, 4);
-        header.set_margin_top(8);
-        header.set_margin_bottom(4);
-        header.set_margin_start(8);
-        header.set_margin_end(8);
+        header.set_margin_top(10);
+        header.set_margin_bottom(2);
+        header.set_margin_start(10);
+        header.set_margin_end(10);
         let collapse_btn = IconButton::new(IconName::ChevronLeft);
         collapse_btn.set_tooltip("Collapse sidebar");
         let search_btn = IconButton::new(IconName::Search);
@@ -105,10 +105,10 @@ impl Sidebar {
         widget.append(&scroller);
 
         let footer = GtkBox::new(Orientation::Horizontal, 0);
-        footer.set_margin_start(8);
-        footer.set_margin_end(8);
-        footer.set_margin_top(4);
-        footer.set_margin_bottom(6);
+        footer.set_margin_start(10);
+        footer.set_margin_end(10);
+        footer.set_margin_top(6);
+        footer.set_margin_bottom(8);
         let settings_btn = IconButton::new(IconName::Settings);
         settings_btn.set_tooltip("Settings (Ctrl+,)");
         footer.append(&settings_btn.widget);
@@ -196,7 +196,6 @@ impl Sidebar {
             let id = tag.id;
             let count = ws.notes_with_tag(id).count();
             let row = GtkBox::new(Orientation::Horizontal, 6);
-            row.set_margin_start(10);
             row.add_css_class("al-notebook-row");
             if selected == Some(id) {
                 row.add_css_class("selected");

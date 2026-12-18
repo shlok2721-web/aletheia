@@ -45,20 +45,20 @@ impl Theme {
     /// instead of being parameterless.
     pub fn dark() -> Self {
         Self {
-            text_primary: "#e9e9e7",
-            text_muted: "#8a8a86",
-            accent: "#e8744a".into(),
-            code_bg: "#1c1c1a",
-            code_fg: "#e0b989",
-            blockquote_rule: "#3a3a36",
-            link: "#e8a07a".into(),
-            highlight_bg: "#4a3a20",
-            highlight_fg: "#f3dcb8",
-            table_border: "#2c2c28",
-            quote_bg: "#16160f",
-            quote_fg: "#b4b4ae",
-            base_size_pt: 11.5,
-            monospace_family: "JetBrains Mono, Fira Code, DejaVu Sans Mono, monospace",
+            text_primary: "#ededef",
+            text_muted: "#9b9ba1",
+            accent: "#d9905a".into(),
+            code_bg: "#17171a",
+            code_fg: "#e2cdb0",
+            blockquote_rule: "#34343a",
+            link: "#e6b48f".into(),
+            highlight_bg: "#4a4024",
+            highlight_fg: "#f4e6c4",
+            table_border: "#2a2a2f",
+            quote_bg: "#131316",
+            quote_fg: "#b6b6bc",
+            base_size_pt: 12.0,
+            monospace_family: "JetBrains Mono, Cascadia Mono, Fira Code, DejaVu Sans Mono, monospace",
         }
     }
 
@@ -91,12 +91,12 @@ impl Theme {
     /// bold, clearly-stepped heading sizes in the "Instruction" note body).
     pub fn heading_scale(level: u8) -> f64 {
         match level {
-            1 => 2.0,
-            2 => 1.6,
-            3 => 1.35,
-            4 => 1.15,
-            5 => 1.05,
-            _ => 1.0,
+            1 => 1.85,
+            2 => 1.5,
+            3 => 1.25,
+            4 => 1.12,
+            5 => 1.0,
+            _ => 0.95,
         }
     }
 }

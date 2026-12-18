@@ -13,5 +13,6 @@ pub fn version_badge(label: &str) -> gtk::Label {
     gtk::Label::builder()
         .label(label)
         .css_classes(["al-version-badge"])
+        .valign(gtk::Align::Center)
         .build()
 }

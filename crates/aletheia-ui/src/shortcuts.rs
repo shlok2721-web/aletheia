@@ -161,6 +161,7 @@ pub fn build_page() -> gtk::Widget {
     let search = gtk::SearchEntry::builder()
         .placeholder_text("Filter shortcuts…")
         .hexpand(true)
+        .css_classes(["al-search-entry"])
         .build();
     page.append(&search);
 

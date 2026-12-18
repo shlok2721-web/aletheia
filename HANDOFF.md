@@ -14,6 +14,22 @@ whatever errors come up.** That is expected, not a sign anything is
 fundamentally wrong. See "Most likely first compile errors" below for a
 prioritized list of exactly where to look.
 
+## Premium Neutral UI pass (NOT compiled)
+
+Source-only. Summary of what changed:
+- `style.css` rewritten: neutral hairline surfaces, no glows/gradients on
+  controls, accent only as a 2px selection bar, caret, links, switches and
+  active-format state. New `al-settings`, `al-card`, `al-segmented` classes.
+- `style.rs`: neutral selection/hover (translucent white), seamless pane
+  handles (`.al-pane-outer` / `.al-pane-inner`), titlebar 44px.
+- `config.rs`: `heading_align`, `text_align`, `content_width`, `theme_rev`
+  (old `ui.conf` colours are reset once to the new palette).
+- `settings.rs`: card-based General page with Heading alignment, Text
+  alignment (incl. Justify) and Reading width.
+- `render-gtk`: `MarkdownBuffer::set_alignment`, calmer heading scale,
+  semibold headings. `editor/mod.rs`: `apply_appearance` / `fit_column`.
+- Icons recoloured: muted grey (rest) / near-white (hover, active), 1.65 stroke.
+
 ## Rendering + shortcuts pass (NOT compiled)
 
 Source-only edits; first step is still `cargo build --workspace`.

@@ -33,7 +33,84 @@ pub const FONT_SCALE_STEP: f64 = 0.1;
 pub const MIN_UI_SCALE: f64 = 0.7;
 pub const MAX_UI_SCALE: f64 = 1.6;
 
-pub const DEFAULT_ACCENT: &str = "#e8744a";
+pub const DEFAULT_ACCENT: &str = "#d9905a";
+
+/// Bumped whenever the built-in palette is redesigned. A `ui.conf` written
+/// by an older revision has its colours reset to the new defaults once (so
+/// the redesign actually shows up); later hand edits are then respected.
+pub const THEME_REV: u32 = 2;
+
+/// Reading-column presets for the editor (0 = use the full pane width).
+pub const CONTENT_WIDTHS: [(i32, &str); 4] = [(0, "Full"), (1240, "Wide"), (1040, "Medium"), (860, "Narrow")];
+pub const DEFAULT_CONTENT_WIDTH: i32 = 1040;
+
+/// Horizontal alignment of rendered headings / body text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum TextAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+    Justify,
+}
+
+impl TextAlign {
+    pub const ALL: [TextAlign; 4] = [
+        TextAlign::Left,
+        TextAlign::Center,
+        TextAlign::Right,
+        TextAlign::Justify,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            TextAlign::Left => "left",
+            TextAlign::Center => "center",
+            TextAlign::Right => "right",
+            TextAlign::Justify => "justify",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TextAlign::Left => "Left",
+            TextAlign::Center => "Center",
+            TextAlign::Right => "Right",
+            TextAlign::Justify => "Justify",
+        }
+    }
+
+    pub fn from_key(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.key() == s.trim())
+    }
+
+    /// The GTK justification for text blocks.
+    pub fn justification(self) -> gtk::Justification {
+        match self {
+            TextAlign::Left => gtk::Justification::Left,
+            TextAlign::Center => gtk::Justification::Center,
+            TextAlign::Right => gtk::Justification::Right,
+            TextAlign::Justify => gtk::Justification::Fill,
+        }
+    }
+
+    /// `xalign` for single-line widgets (justify has no meaning there).
+    pub fn xalign(self) -> f32 {
+        match self {
+            TextAlign::Center => 0.5,
+            TextAlign::Right => 1.0,
+            _ => 0.0,
+        }
+    }
+
+    pub fn halign(self) -> gtk::Align {
+        match self {
+            TextAlign::Center => gtk::Align::Center,
+            TextAlign::Right => gtk::Align::End,
+            _ => gtk::Align::Start,
+        }
+    }
+}
 
 /// `#rrggbb` only (what the settings panel and `ui.conf` accept).
 pub fn valid_hex(s: &str) -> bool {
@@ -63,6 +140,12 @@ pub struct UiConfig {
     pub accent_panel1: String,
     pub accent_panel2: String,
     pub accent_panel3: String,
+    /// Alignment of H1-H6 (and the note title) in the rendered preview.
+    pub heading_align: TextAlign,
+    /// Alignment of paragraphs in the rendered preview.
+    pub text_align: TextAlign,
+    /// Max width of the editor's reading column in px (0 = full width).
+    pub content_width: i32,
 }
 
 impl Default for UiConfig {
@@ -75,14 +158,17 @@ impl Default for UiConfig {
             font_scale: 1.0,
             ui_scale: 1.0,
             notelist_compact: false,
-            accent: "#e8744a".into(),
-            bg_topbar: "#0b0b0a".into(),
-            bg_panel1: "#0b0b0a".into(),
-            bg_panel2: "#121210".into(),
-            bg_panel3: "#0b0b0a".into(),
+            accent: DEFAULT_ACCENT.into(),
+            bg_topbar: "#0a0a0b".into(),
+            bg_panel1: "#0a0a0b".into(),
+            bg_panel2: "#121214".into(),
+            bg_panel3: "#0a0a0b".into(),
             accent_panel1: DEFAULT_ACCENT.into(),
             accent_panel2: DEFAULT_ACCENT.into(),
             accent_panel3: DEFAULT_ACCENT.into(),
+            heading_align: TextAlign::Left,
+            text_align: TextAlign::Left,
+            content_width: DEFAULT_CONTENT_WIDTH,
         }
     }
 }
@@ -113,6 +199,7 @@ impl UiConfig {
     pub fn parse(text: &str) -> Self {
         let mut cfg = Self::default();
         let mut seen_panel_accent = [false; 3];
+        let mut theme_rev = 0u32;
         for line in text.lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -158,6 +245,26 @@ impl UiConfig {
                         cfg.notelist_compact = v;
                     }
                 }
+                "theme_rev" => {
+                    if let Ok(v) = value.parse() {
+                        theme_rev = v;
+                    }
+                }
+                "heading_align" => {
+                    if let Some(v) = TextAlign::from_key(value) {
+                        cfg.heading_align = v;
+                    }
+                }
+                "text_align" => {
+                    if let Some(v) = TextAlign::from_key(value) {
+                        cfg.text_align = v;
+                    }
+                }
+                "content_width" => {
+                    if let Ok(v) = value.parse() {
+                        cfg.content_width = v;
+                    }
+                }
                 "accent" | "bg_topbar" | "bg_panel1" | "bg_panel2" | "bg_panel3"
                 | "accent_panel1" | "accent_panel2" | "accent_panel3"
                     if valid_hex(value) =>
@@ -185,6 +292,19 @@ impl UiConfig {
                 }
                 _ => {}
             }
+        }
+        // A file from before the palette redesign: take the new colours once.
+        if theme_rev < THEME_REV {
+            let d = Self::default();
+            cfg.accent = d.accent;
+            cfg.bg_topbar = d.bg_topbar;
+            cfg.bg_panel1 = d.bg_panel1;
+            cfg.bg_panel2 = d.bg_panel2;
+            cfg.bg_panel3 = d.bg_panel3;
+            cfg.accent_panel1 = d.accent_panel1;
+            cfg.accent_panel2 = d.accent_panel2;
+            cfg.accent_panel3 = d.accent_panel3;
+            seen_panel_accent = [true; 3];
         }
         // Older files only know `accent`: panels inherit it.
         for (seen, panel) in seen_panel_accent.iter().zip([
@@ -217,7 +337,11 @@ impl UiConfig {
              bg_panel3={}\n\
              accent_panel1={}\n\
              accent_panel2={}\n\
-             accent_panel3={}\n",
+             accent_panel3={}\n\
+             heading_align={}\n\
+             text_align={}\n\
+             content_width={}\n\
+             theme_rev={}\n",
             self.sidebar_width,
             self.notelist_width,
             self.sidebar_collapsed,
@@ -233,6 +357,10 @@ impl UiConfig {
             self.accent_panel1,
             self.accent_panel2,
             self.accent_panel3,
+            self.heading_align.key(),
+            self.text_align.key(),
+            self.content_width,
+            THEME_REV,
         )
     }
 
@@ -265,6 +393,11 @@ impl UiConfig {
             self.font_scale.clamp(MIN_FONT_SCALE, MAX_FONT_SCALE)
         } else {
             1.0
+        };
+        self.content_width = if self.content_width <= 0 {
+            0
+        } else {
+            self.content_width.clamp(560, 2400)
         };
         self.ui_scale = if self.ui_scale.is_finite() {
             self.ui_scale.clamp(MIN_UI_SCALE, MAX_UI_SCALE)
@@ -304,6 +437,9 @@ mod tests {
             accent_panel1: "#112233".into(),
             accent_panel2: "#445566".into(),
             accent_panel3: "#778899".into(),
+            heading_align: TextAlign::Center,
+            text_align: TextAlign::Justify,
+            content_width: 860,
             ..UiConfig::default()
         };
         assert_eq!(UiConfig::parse(&cfg.serialize()), cfg);
@@ -332,11 +468,29 @@ mod tests {
 
     #[test]
     fn panel_accents_inherit_the_main_accent_in_old_files() {
-        let cfg = UiConfig::parse("accent=#33aaff\n");
+        let cfg = UiConfig::parse("theme_rev=2\naccent=#33aaff\n");
         assert_eq!(cfg.accent_panel1, "#33aaff");
         assert_eq!(cfg.accent_panel3, "#33aaff");
-        let cfg = UiConfig::parse("accent=#33aaff\naccent_panel2=#112233\n");
+        let cfg = UiConfig::parse("theme_rev=2\naccent=#33aaff\naccent_panel2=#112233\n");
         assert_eq!(cfg.accent_panel1, "#33aaff");
         assert_eq!(cfg.accent_panel2, "#112233");
+    }
+
+    #[test]
+    fn old_palette_is_reset_once() {
+        let cfg = UiConfig::parse("accent=#33aaff\nbg_panel2=#000000\nsidebar_width=300\n");
+        assert_eq!(cfg.accent, DEFAULT_ACCENT);
+        assert_eq!(cfg.bg_panel2, UiConfig::default().bg_panel2);
+        assert_eq!(cfg.sidebar_width, 300);
+        let cfg = UiConfig::parse("theme_rev=2\nbg_panel2=#000000\n");
+        assert_eq!(cfg.bg_panel2, "#000000");
+    }
+
+    #[test]
+    fn alignment_round_trips() {
+        for a in TextAlign::ALL {
+            assert_eq!(TextAlign::from_key(a.key()), Some(a));
+        }
+        assert_eq!(TextAlign::from_key("nonsense"), None);
     }
 }

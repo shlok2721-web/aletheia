@@ -266,8 +266,8 @@ impl AppWindow {
         let window = ApplicationWindow::builder()
             .application(app)
             .title(APP_NAME)
-            .default_width(1400)
-            .default_height(860)
+            .default_width(1560)
+            .default_height(940)
             .css_classes(["al-window"])
             .build();
 
@@ -283,6 +283,8 @@ impl AppWindow {
         let inner = gtk::Paned::new(Orientation::Horizontal);
         configure_pane(&outer);
         configure_pane(&inner);
+        outer.add_css_class("al-pane-outer");
+        inner.add_css_class("al-pane-inner");
         outer.set_start_child(Some(&sidebar.widget));
         outer.set_end_child(Some(&inner));
         inner.set_start_child(Some(note_list.widget()));
@@ -327,13 +329,23 @@ impl AppWindow {
         // Settings window (gear button, Ctrl+,).
         {
             let open_settings: Rc<dyn Fn(crate::settings::Page)> = {
-                let (window, state, note_list) = (window.clone(), state.clone(), note_list.clone());
+                let (window, state, note_list, editor) = (
+                    window.clone(),
+                    state.clone(),
+                    note_list.clone(),
+                    editor.clone(),
+                );
                 Rc::new(move |page| {
                     let (state2, nl) = (state.clone(), note_list.clone());
+                    let (state3, ed) = (state.clone(), editor.clone());
                     crate::settings::open_page(
                         window.upcast_ref(),
                         &state,
                         Rc::new(move || nl.rebuild(&state2)),
+                        Rc::new(move || {
+                            let ui = state3.ui.borrow().clone();
+                            ed.apply_appearance(&ui);
+                        }),
                         page,
                     );
                 })

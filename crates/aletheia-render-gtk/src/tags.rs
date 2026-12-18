@@ -67,19 +67,21 @@ pub fn build_tag_table(theme: &Theme) -> TextTagTable {
     // override these.
     add(TextTag::builder()
         .name(names::BODY)
-        .pixels_inside_wrap(5)
+        .pixels_inside_wrap(6)
         .pixels_below_lines(2)
+        .justification(gtk::Justification::Left)
         .build());
 
     for level in 1..=6u8 {
         add(TextTag::builder()
             .name(names::heading(level))
-            .weight(pango::Weight::Bold.into_glib())
+            .weight(pango::Weight::Semibold.into_glib())
             .scale(Theme::heading_scale(level))
-            .pixels_above_lines(if level <= 2 { 10 } else { 6 })
+            .pixels_above_lines(if level <= 2 { 12 } else { 8 })
             .pixels_below_lines(if level <= 2 { 4 } else { 2 })
             .pixels_inside_wrap(2)
             .foreground(theme.text_primary)
+            .justification(gtk::Justification::Left)
             .build());
     }
 
@@ -103,6 +105,7 @@ pub fn build_tag_table(theme: &Theme) -> TextTagTable {
             .indent(-hang)
             .pixels_below_lines(3)
             .pixels_inside_wrap(4)
+            .justification(gtk::Justification::Left)
             .build());
     }
 
@@ -167,6 +170,7 @@ pub fn build_tag_table(theme: &Theme) -> TextTagTable {
         .pixels_below_lines(0)
         .pixels_inside_wrap(2)
         .wrap_mode(gtk::WrapMode::WordChar)
+        .justification(gtk::Justification::Left)
         .build());
 
     // Top / bottom padding lines of a code block (also hosts the language
@@ -180,6 +184,7 @@ pub fn build_tag_table(theme: &Theme) -> TextTagTable {
         .pixels_above_lines(0)
         .pixels_below_lines(0)
         .pixels_inside_wrap(0)
+        .justification(gtk::Justification::Left)
         .build());
 
     add(TextTag::builder()
@@ -193,6 +198,7 @@ pub fn build_tag_table(theme: &Theme) -> TextTagTable {
         .pixels_above_lines(4)
         .pixels_below_lines(0)
         .pixels_inside_wrap(0)
+        .justification(gtk::Justification::Left)
         .build());
 
     add(TextTag::builder()
@@ -211,6 +217,7 @@ pub fn build_tag_table(theme: &Theme) -> TextTagTable {
         .foreground(theme.quote_fg)
         .pixels_above_lines(2)
         .pixels_below_lines(2)
+        .justification(gtk::Justification::Left)
         .build());
 
     add(TextTag::builder()

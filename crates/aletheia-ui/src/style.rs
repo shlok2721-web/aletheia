@@ -34,13 +34,16 @@ const USER_CSS_TEMPLATE: &str = r#"/*
  * Uncomment and change what you like. Colors (defaults shown):
  */
 
-/* @define-color al_accent       #e8744a; */
-/* @define-color al_bg           #0b0b0a; */
-/* @define-color al_bg_panel     #121210; */
-/* @define-color al_text         #e9e9e7; */
+/* @define-color al_accent       #d9905a; */
+/* @define-color al_bg           #0a0a0b; */
+/* @define-color al_bg_panel     #121214; */
+/* @define-color al_text         #ededef; */
 
 /* Denser / airier note list rows: */
 /* .al-note-row { padding: 6px 14px; } */
+
+/* Prefer the original orange "New Note" button: */
+/* .al-new-note-button { background-color: @al_accent; color: #1a0f0a; } */
 
 /* Sidebar rows: */
 /* .al-notebook-row { padding: 3px 10px; } */
@@ -90,11 +93,11 @@ const INTERFACE_SCALE_RULES: &[(&str, f64)] = &[
 const EDITOR_SCALE_RULES: &[(&str, f64)] = &[
     (".al-editor-pane", BASE_FONT_PT),
     (".al-editor-breadcrumb", 9.0),
-    (".al-editor-title-entry", 19.0),
+    (".al-editor-title-entry", 22.0),
     (".al-view-mode-pill", 9.0),
     (".al-editor-source", 10.5),
-    (".al-editor-preview", 11.5),
-    ("label.al-tc", 11.0),
+    (".al-editor-preview", 12.0),
+    ("label.al-tc", 10.5),
     (".al-editor-search-count", 8.5),
     ("button.al-tag-chip", 9.0),
     ("button.al-tag-add", 9.0),
@@ -223,6 +226,9 @@ fn mix(a: &str, b: &str, t: f64) -> String {
 /// `@define-color` block is replaced by one derived from the configured hex
 /// values, then per-panel background overrides are appended. (Font sizes
 /// are handled by the scale providers, not here.)
+///
+/// Hairlines, hover and selection washes are translucent white in
+/// `style.css`, so only the *surfaces* need per-panel overrides here.
 pub fn apply_theme(cfg: &UiConfig) {
     const W: &str = "#ffffff";
     let (a, tb, p1, p2, p3) = (
@@ -241,73 +247,63 @@ pub fn apply_theme(cfg: &UiConfig) {
         "@define-color al_bg {p3}; @define-color al_bg_panel {p2};\n\
          @define-color al_bg_panel_alt {alt}; @define-color al_bg_raised {raised};\n\
          @define-color al_border {bd}; @define-color al_border_soft {bds};\n\
-         @define-color al_text #ececea; @define-color al_text_muted #92928d;\n\
-         @define-color al_text_faint #62625d; @define-color al_accent {a};\n\
+         @define-color al_text #ededef; @define-color al_text_muted #9b9ba1;\n\
+         @define-color al_text_faint #6b6b72; @define-color al_accent {a};\n\
          @define-color al_accent_soft {soft}; @define-color al_selection_bg {sel};\n\
-         @define-color al_danger #d0564a; @define-color al_chip {chip};\n\
+         @define-color al_danger #e0675c; @define-color al_chip {chip};\n\
          {body}\n\
-         .al-titlebar {{ background-color: {tb}; border-bottom-color: {tbb}; min-height: {tbh}px; }}\n\
-         .al-icon-rail, .al-sidebar {{ background-color: {p1}; border-right-color: {b1}; }}\n\
-         .al-notebook-row:hover {{ background-color: {h1}; }}\n\
-         .al-notebook-row.selected {{ background-color: {s1}; }}\n\
-         .al-note-list-panel {{ background-color: {p2}; border-right-color: {b2}; }}\n\
-         .al-note-list-header, .al-note-row {{ border-bottom-color: {b2s}; }}\n\
-         .al-note-row:hover {{ background-color: {h2}; }}\n\
-         .al-note-row.selected {{ background-color: {s2}; }}\n\
-         .al-editor-toolbar {{ background-color: {tool}; }}\n",
-        alt = mix(p3, W, 0.04),
+         .al-titlebar {{ background-color: {tb}; min-height: {tbh}px; }}\n\
+         .al-window-control-button {{ min-height: {tbh}px; }}\n\
+         .al-icon-rail, .al-sidebar {{ background-color: {p1}; }}\n\
+         .al-note-list-panel {{ background-color: {p2}; }}\n\
+         .al-editor-toolbar, .al-editor-toolbar-scroller {{ background-color: {tool}; }}\n\
+         popover.al-context-menu > contents, tooltip {{ background-color: {pop}; }}\n\
+         paned.al-pane-outer > separator.wide {{ background-image: linear-gradient(to right, {p1} 3px, {line} 3px, {line} 4px, {p2} 4px); }}\n\
+         paned.al-pane-outer > separator.wide:hover {{ background-image: linear-gradient(to right, {p1} 3px, {lineh} 3px, {lineh} 4px, {p2} 4px); }}\n\
+         paned.al-pane-inner > separator.wide {{ background-image: linear-gradient(to right, {p2} 3px, {line2} 3px, {line2} 4px, {p3} 4px); }}\n\
+         paned.al-pane-inner > separator.wide:hover {{ background-image: linear-gradient(to right, {p2} 3px, {lineh} 3px, {lineh} 4px, {p3} 4px); }}\n\
+         window.al-edit-ui paned.al-pane-outer > separator.wide, window.al-edit-ui paned.al-pane-inner > separator.wide {{ background-image: linear-gradient(to right, transparent 2px, alpha({a}, 0.55) 2px, alpha({a}, 0.55) 5px, transparent 5px); }}\n",
+        alt = mix(p3, W, 0.03),
         raised = mix(p3, W, 0.07),
-        bd = mix(p3, W, 0.10),
+        bd = mix(p3, W, 0.09),
         bds = mix(p3, W, 0.05),
-        soft = mix(p3, a, 0.25),
-        sel = mix(p3, a, 0.10),
-        chip = mix(p3, a, 0.08),
-        tbb = mix(tb, W, 0.10),
-        tbh = (40.0 * cfg.ui_scale).round() as i32,
-        b1 = mix(p1, W, 0.10),
-        h1 = mix(p1, W, 0.05),
-        s1 = mix(p1, a, 0.12),
-        b2 = mix(p2, W, 0.10),
-        b2s = mix(p2, W, 0.05),
-        h2 = mix(p2, W, 0.05),
-        s2 = mix(p2, a, 0.12),
-        tool = mix(p3, W, 0.04),
+        soft = mix(p3, a, 0.22),
+        sel = mix(p3, W, 0.07),
+        chip = mix(p3, W, 0.05),
+        tbh = (44.0 * cfg.ui_scale).round() as i32,
+        tool = mix(p2, W, 0.01),
+        pop = mix(p3, W, 0.08),
+        line = mix(p2, W, 0.09),
+        line2 = mix(p3, W, 0.09),
+        lineh = mix(p3, W, 0.28),
     );
     BUILTIN_PROVIDER.with(|p| p.load_from_string(&css));
 }
 
-/// Accent overrides scoped to one panel root, tinted against that panel's
-/// own background so selection/hover read correctly on any colour.
-fn panel_accent_css(root: &str, accent: &str, bg: &str) -> String {
-    let soft = mix(bg, accent, 0.25);
-    let sel = mix(bg, accent, 0.12);
+/// Accent overrides scoped to one panel root. The accent is deliberately
+/// small: the selection indicator bar, the caret and the active-format
+/// state. Everything else stays neutral whatever accent is configured.
+fn panel_accent_css(root: &str, accent: &str) -> String {
     let mut css = String::new();
     match root {
         ".al-sidebar" => {
             let _ = writeln!(
                 css,
-                "{root} .al-notebook-row.selected {{ background-color: {sel}; background-image: linear-gradient(to right, alpha({accent}, 0.10), alpha({accent}, 0.02)); box-shadow: 0 0 0 1px alpha({accent}, 0.18) inset; }}\n\
-                 {root} .al-notebook-row.selected .al-notebook-name {{ color: {accent}; }}"
+                "{root} .al-notebook-row.selected {{ background-image: linear-gradient({accent}, {accent}); }}"
             );
         }
         ".al-note-list-panel" => {
             let _ = writeln!(
                 css,
-                "{root} .al-note-row.selected {{ background-color: {sel}; border-left-color: {accent}; background-image: linear-gradient(to right, alpha({accent}, 0.10), alpha({accent}, 0.02)); }}\n\
-                 {root} .al-note-row.selected .al-note-row-title {{ color: {accent}; }}\n\
-                 {root} .al-search-entry:focus-within {{ border-color: {accent}; }}"
+                "{root} .al-note-row.selected {{ background-image: linear-gradient({accent}, {accent}); }}"
             );
         }
         ".al-editor-pane" => {
             let _ = writeln!(
                 css,
                 "{root} .al-editor-textview {{ caret-color: {accent}; }}\n\
-                 {root} .al-toolbar-button.toggled {{ background-color: {soft}; }}\n\
-                 {root} .al-search-entry:focus-within {{ border-color: {accent}; }}\n\
-                 {root} button.al-tag-chip {{ color: {accent}; border-color: {soft}; }}\n\
-                 {root} button.al-tag-chip:hover {{ background-color: {soft}; }}\n\
-                 {root} button.al-tag-add:hover {{ color: {accent}; }}\n\
-                 {root} .al-image-resize-handle {{ background-color: {accent}; }}"
+                 {root} .al-toolbar-button.toggled {{ background-color: alpha({accent}, 0.16); }}\n\
+                 {root} label.al-tc link {{ color: {accent}; }}"
             );
         }
         _ => {}
@@ -318,21 +314,9 @@ fn panel_accent_css(root: &str, accent: &str, bg: &str) -> String {
 /// Apply all three panels' accents at once.
 pub fn apply_panel_accents(cfg: &UiConfig) {
     let mut css = String::new();
-    css.push_str(&panel_accent_css(
-        ".al-sidebar",
-        &cfg.accent_panel1,
-        &cfg.bg_panel1,
-    ));
-    css.push_str(&panel_accent_css(
-        ".al-note-list-panel",
-        &cfg.accent_panel2,
-        &cfg.bg_panel2,
-    ));
-    css.push_str(&panel_accent_css(
-        ".al-editor-pane",
-        &cfg.accent_panel3,
-        &cfg.bg_panel3,
-    ));
+    css.push_str(&panel_accent_css(".al-sidebar", &cfg.accent_panel1));
+    css.push_str(&panel_accent_css(".al-note-list-panel", &cfg.accent_panel2));
+    css.push_str(&panel_accent_css(".al-editor-pane", &cfg.accent_panel3));
     ACCENT_PROVIDER.with(|p| p.load_from_string(&css));
 }
 
