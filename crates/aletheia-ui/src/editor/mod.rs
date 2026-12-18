@@ -408,7 +408,7 @@ impl EditorPane {
             TextAlign::Justify => TextAlign::Left,
             a => a,
         };
-        inner.title_entry.set_alignment(heading.xalign());
+        gtk::prelude::EntryExt::set_alignment(&inner.title_entry, heading.xalign());
         inner.tags_row.set_halign(heading.halign());
         // Force `fit_column` to recompute even if the width did not change.
         inner.col_state.set((-1, -1));
@@ -1573,30 +1573,32 @@ impl EditorPane {
             .widget
             .root()
             .and_then(|root| root.downcast::<gtk::Window>().ok());
-        let chooser = gtk::FileChooserNative::new(
-            Some("Insert image"),
-            parent.as_ref(),
-            gtk::FileChooserAction::Open,
-            Some("Insert"),
-            Some("Cancel"),
-        );
+        let chooser = gtk::FileDialog::new();
+        chooser.set_title(Some("Insert image"));
+        chooser.set_accept_label(Some("Insert"));
+        chooser.set_modal(true);
         let filter = gtk::FileFilter::new();
         filter.set_name(Some("Image files"));
         filter.add_mime_type("image/*");
-        chooser.add_filter(&filter);
+        let filters = gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&filter);
+        chooser.set_filters(Some(&filters));
+        chooser.set_default_filter(Some(&filter));
 
         let this = self.clone();
-        chooser.connect_response(move |dialog, response| {
-            if response == gtk::ResponseType::Accept {
-                if let Some(file) = dialog.file() {
+        chooser.open(
+            parent.as_ref(),
+            None::<&gio::Cancellable>,
+            move |result| match result {
+                Ok(file) => {
                     let uri = file.uri();
                     let markdown_uri = uri.as_str().replace('(', "%28").replace(')', "%29");
                     this.insert_block(&format!("\n![image]({markdown_uri})\n"), 0);
                 }
-            }
-            dialog.hide();
-        });
-        chooser.show();
+                Err(error) if error.matches(gio::IOErrorEnum::Cancelled) => {}
+                Err(error) => log::warn!("could not open image picker: {error}"),
+            },
+        );
     }
 
     /// Write a GUI-selected image width back to the source Markdown. The
@@ -1855,10 +1857,10 @@ fn update_image_attrs_in_source(
         let mut cursor = 0usize;
         let marker = format!("![{alt}](");
         while cursor < source.len() {
-            let Some(offset) = source[cursor..].find(&marker) else {
+            let Some(found_at) = source[cursor..].find(&marker) else {
                 break;
             };
-            let start = cursor + offset;
+            let start = cursor + found_at;
             let destination_start = start + marker.len();
             let Some((destination_end, close)) =
                 markdown_image_destination_end(source, destination_start)

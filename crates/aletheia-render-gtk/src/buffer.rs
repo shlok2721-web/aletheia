@@ -33,10 +33,15 @@ use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::rc::Rc;
 
+type ImageResizeHandler = Rc<dyn Fn(String, String, u32, i32)>;
+type FitHook = Rc<dyn Fn(i32)>;
+type FitHooks = Rc<RefCell<Vec<FitHook>>>;
+type PlaceCallback = Rc<dyn Fn()>;
+type PlaceSlot = Rc<RefCell<Option<PlaceCallback>>>;
+
 pub struct MarkdownBuffer {
     buffer: TextBuffer,
     tag_table: TextTagTable,
-    theme: crate::theme::Theme,
     /// Maps a per-link tag name (`al-link-href-{n}`) to its target URL.
     /// Rebuilt on every [`Self::render`] call; see module docs for why a
     /// full rebuild is acceptable here.
@@ -44,11 +49,11 @@ pub struct MarkdownBuffer {
     next_link_id: RefCell<u64>,
     /// Preview TextView is required to attach native child widgets (tables/images).
     view: RefCell<Option<gtk::TextView>>,
-    on_image_resized: RefCell<Option<Rc<dyn Fn(String, String, u32, i32)>>>,
+    on_image_resized: RefCell<Option<ImageResizeHandler>>,
     /// Callbacks that re-fit full-width child widgets (tables, rules) to
     /// the visible text width. Driven by a tick callback on the view, so
     /// they follow window resizes, pane drags and zoom changes live.
-    fit_hooks: Rc<RefCell<Vec<Rc<dyn Fn(i32)>>>>,
+    fit_hooks: FitHooks,
     /// Last width handed to `fit_hooks` (-1 = force a refresh next tick).
     last_avail: Rc<Cell<i32>>,
     /// Column widths the user dragged, keyed by table identity, so a
@@ -64,7 +69,6 @@ impl MarkdownBuffer {
         Self {
             buffer,
             tag_table,
-            theme,
             link_targets: RefCell::new(HashMap::new()),
             next_link_id: RefCell::new(0),
             view: RefCell::new(None),
@@ -743,7 +747,7 @@ impl MarkdownBuffer {
         holder.set_hexpand(false);
         let avail_cell = Rc::new(Cell::new(self.current_avail()));
         holder.set_size_request(avail_cell.get().max(1), -1);
-        let place_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::default();
+        let place_slot: PlaceSlot = Rc::default();
         {
             let (weak, avail_cell, place_slot) =
                 (holder.downgrade(), avail_cell.clone(), place_slot.clone());
@@ -919,7 +923,7 @@ fn build_resizable_picture(
     initial_offset: i32,
     alt: String,
     src: String,
-    resize_handler: Option<Rc<dyn Fn(String, String, u32, i32)>>,
+    resize_handler: Option<ImageResizeHandler>,
 ) -> (gtk::Overlay, Rc<dyn Fn()>) {
     let picture = gtk::Picture::new();
     picture.set_paintable(Some(&texture));
@@ -1019,7 +1023,7 @@ fn build_resizable_picture(
                 Mode::Resize => {
                     // Centre fixed, so the right edge (and the grip) follows
                     // the pointer: width changes by twice the drag distance.
-                    let cap = avail.get().max(64).min(2400);
+                    let cap = avail.get().clamp(64, 2400);
                     let width = ((w0 as f64 + 2.0 * dx).round() as i32).clamp(64, cap);
                     let height = ((width as f64 * aspect).round() as i32).max(1);
                     picture.set_size_request(width, height);

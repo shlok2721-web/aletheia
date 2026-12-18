@@ -55,7 +55,9 @@ impl Titlebar {
         {
             let click = gtk::GestureClick::new();
             click.set_button(1);
-            click.connect_pressed(|g, _, _, _| g.set_state(gtk::EventSequenceState::Claimed));
+            click.connect_pressed(|g, _, _, _| {
+                g.set_state(gtk::EventSequenceState::Claimed);
+            });
             let logo2 = logo.clone();
             click.connect_released(move |_, _, _, _| {
                 if let Some(win) = logo2.root().and_downcast::<gtk::Window>() {
