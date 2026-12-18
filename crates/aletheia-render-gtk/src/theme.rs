@@ -58,7 +58,8 @@ impl Theme {
             quote_bg: "#131316",
             quote_fg: "#b6b6bc",
             base_size_pt: 12.0,
-            monospace_family: "JetBrains Mono, Cascadia Mono, Fira Code, DejaVu Sans Mono, monospace",
+            monospace_family:
+                "JetBrains Mono, Cascadia Mono, Fira Code, DejaVu Sans Mono, monospace",
         }
     }
 

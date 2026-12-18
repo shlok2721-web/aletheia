@@ -9,8 +9,8 @@
 //! title (+ optional hint) on the left and its control on the right.
 
 use crate::config::{
-    valid_hex, TextAlign, UiConfig, CONTENT_WIDTHS, MAX_TOPBAR_HEIGHT, MAX_UI_SCALE, MIN_TOPBAR_HEIGHT,
-    MIN_UI_SCALE,
+    valid_hex, TextAlign, UiConfig, CONTENT_WIDTHS, MAX_TOPBAR_HEIGHT, MAX_UI_SCALE,
+    MIN_TOPBAR_HEIGHT, MIN_UI_SCALE,
 };
 use crate::state::SharedState;
 use crate::style;
@@ -266,16 +266,11 @@ pub fn open_page(
             Some("Paragraphs in the reading view. Lists, quotes and code stay left-aligned unless you pick Justify."),
         );
         let (apply, changed) = (apply.clone(), on_appearance_change.clone());
-        let opts: Vec<(TextAlign, &str)> =
-            TextAlign::ALL.iter().map(|a| (*a, a.label())).collect();
-        r.append(&segmented(
-            &opts,
-            state.ui.borrow().text_align,
-            move |v| {
-                apply(&|c| c.text_align = v);
-                changed();
-            },
-        ));
+        let opts: Vec<(TextAlign, &str)> = TextAlign::ALL.iter().map(|a| (*a, a.label())).collect();
+        r.append(&segmented(&opts, state.ui.borrow().text_align, move |v| {
+            apply(&|c| c.text_align = v);
+            changed();
+        }));
         layout.append(&r);
     }
     {
@@ -327,7 +322,10 @@ pub fn open_page(
         layout.append(&r);
     }
     {
-        let r = row("Top bar height", Some("Also: drag the bottom edge of the top bar."));
+        let r = row(
+            "Top bar height",
+            Some("Also: drag the bottom edge of the top bar."),
+        );
         let bar = gtk::Scale::with_range(
             gtk::Orientation::Horizontal,
             MIN_TOPBAR_HEIGHT as f64,
@@ -349,7 +347,10 @@ pub fn open_page(
         layout.append(&r);
     }
     {
-        let r = row("Compact note list", Some("One line per note: title and time."));
+        let r = row(
+            "Compact note list",
+            Some("One line per note: title and time."),
+        );
         let sw = gtk::Switch::builder()
             .active(state.ui.borrow().notelist_compact)
             .valign(gtk::Align::Center)

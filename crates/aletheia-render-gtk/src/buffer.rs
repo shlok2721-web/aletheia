@@ -956,8 +956,12 @@ fn build_resizable_picture(
     let aspect = initial_height as f64 / initial_width.max(1) as f64;
 
     let place: Rc<dyn Fn()> = {
-        let (overlay, picture, offset, avail) =
-            (overlay.clone(), picture.clone(), offset.clone(), avail.clone());
+        let (overlay, picture, offset, avail) = (
+            overlay.clone(),
+            picture.clone(),
+            offset.clone(),
+            avail.clone(),
+        );
         Rc::new(move || {
             let w = picture.width_request().max(1);
             let a = avail.get();
@@ -982,8 +986,12 @@ fn build_resizable_picture(
     let drag = gtk::GestureDrag::new();
     drag.set_button(1);
     {
-        let (mode, origin, picture, offset) =
-            (mode.clone(), origin.clone(), picture.clone(), offset.clone());
+        let (mode, origin, picture, offset) = (
+            mode.clone(),
+            origin.clone(),
+            picture.clone(),
+            offset.clone(),
+        );
         let (handle, overlay, holder) = (handle.clone(), overlay.clone(), holder.clone());
         drag.connect_drag_begin(move |gesture, x, y| {
             let at = gtk::graphene::Point::new(x as f32, y as f32);

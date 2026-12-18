@@ -194,7 +194,12 @@ pub fn height_grip(state: &crate::state::SharedState) -> gtk::Widget {
 
     let window_y = |g: &GtkBox| -> f64 {
         g.root()
-            .and_then(|r| g.compute_point(r.upcast_ref::<gtk::Widget>(), &gtk::graphene::Point::new(0.0, 0.0)))
+            .and_then(|r| {
+                g.compute_point(
+                    r.upcast_ref::<gtk::Widget>(),
+                    &gtk::graphene::Point::new(0.0, 0.0),
+                )
+            })
             .map(|p| p.y() as f64)
             .unwrap_or(0.0)
     };

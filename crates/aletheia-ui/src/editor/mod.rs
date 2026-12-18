@@ -233,9 +233,8 @@ impl EditorPane {
             .child(&source_view)
             .build();
 
-        let preview = MarkdownBuffer::new(Theme::dark_with_accent(
-            &state.ui.borrow().accent_panel3,
-        ));
+        let preview =
+            MarkdownBuffer::new(Theme::dark_with_accent(&state.ui.borrow().accent_panel3));
         let (preview_search_tag, preview_active_search_tag) =
             add_search_tags(preview.buffer(), "al-preview-find");
         let preview_view = TextView::builder()
@@ -373,15 +372,15 @@ impl EditorPane {
         this.apply_appearance(&ui_now);
         {
             let weak = Rc::downgrade(&this.inner);
-            this.inner.widget.add_tick_callback(move |w, _| {
-                match weak.upgrade() {
+            this.inner
+                .widget
+                .add_tick_callback(move |w, _| match weak.upgrade() {
                     Some(inner) => {
                         EditorPane { inner }.fit_column(w.width());
                         glib::ControlFlow::Continue
                     }
                     None => glib::ControlFlow::Break,
-                }
-            });
+                });
         }
 
         // Make the stack / pill / toolbar agree with the initial mode.
@@ -400,9 +399,10 @@ impl EditorPane {
     /// settings window changes one of them.
     pub fn apply_appearance(&self, ui: &crate::config::UiConfig) {
         let inner = &self.inner;
-        inner
-            .preview
-            .set_alignment(ui.heading_align.justification(), ui.text_align.justification());
+        inner.preview.set_alignment(
+            ui.heading_align.justification(),
+            ui.text_align.justification(),
+        );
         // The title and tag chips follow the heading alignment.
         let heading = match ui.heading_align {
             TextAlign::Justify => TextAlign::Left,

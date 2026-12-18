@@ -329,8 +329,11 @@ impl Ui {
     fn show_unlock(&self) {
         let creating = !exists(&vault_path());
         self.confirm.set_visible(creating);
-        self.heading
-            .set_label(if creating { "Create your vault" } else { "Vault is locked" });
+        self.heading.set_label(if creating {
+            "Create your vault"
+        } else {
+            "Vault is locked"
+        });
         self.sub.set_label(if creating {
             "Choose a long passphrase. It is never stored and cannot be recovered: if you forget it, the notes are gone."
         } else {

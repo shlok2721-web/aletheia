@@ -41,7 +41,12 @@ pub const DEFAULT_ACCENT: &str = "#d9905a";
 pub const THEME_REV: u32 = 2;
 
 /// Reading-column presets for the editor (0 = use the full pane width).
-pub const CONTENT_WIDTHS: [(i32, &str); 4] = [(0, "Full"), (1240, "Wide"), (1040, "Medium"), (860, "Narrow")];
+pub const CONTENT_WIDTHS: [(i32, &str); 4] = [
+    (0, "Full"),
+    (1240, "Wide"),
+    (1040, "Medium"),
+    (860, "Narrow"),
+];
 pub const DEFAULT_CONTENT_WIDTH: i32 = 1040;
 pub const DEFAULT_TOPBAR_HEIGHT: i32 = 44;
 pub const MIN_TOPBAR_HEIGHT: i32 = 32;
@@ -412,7 +417,9 @@ impl UiConfig {
         } else {
             self.content_width.clamp(560, 2400)
         };
-        self.topbar_height = self.topbar_height.clamp(MIN_TOPBAR_HEIGHT, MAX_TOPBAR_HEIGHT);
+        self.topbar_height = self
+            .topbar_height
+            .clamp(MIN_TOPBAR_HEIGHT, MAX_TOPBAR_HEIGHT);
         self.ui_scale = if self.ui_scale.is_finite() {
             self.ui_scale.clamp(MIN_UI_SCALE, MAX_UI_SCALE)
         } else {
