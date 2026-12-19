@@ -21,8 +21,8 @@
 mod crypto;
 
 use crate::editor::update_image_attrs_in_source;
-use crypto::{exists, vault_path, Vault, VaultNote, MIN_PASSPHRASE_CHARS};
 use aletheia_render_gtk::{MarkdownBuffer, Theme};
+use crypto::{exists, vault_path, Vault, VaultNote, MIN_PASSPHRASE_CHARS};
 use gtk::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -308,7 +308,8 @@ pub fn open(parent: &gtk::Window) {
     }
     {
         let ui2 = ui.clone();
-        ui.view_toggle.connect_clicked(move |_| ui2.toggle_preview());
+        ui.view_toggle
+            .connect_clicked(move |_| ui2.toggle_preview());
     }
 
     // ---- signals -----------------------------------------------------------------

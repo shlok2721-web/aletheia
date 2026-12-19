@@ -276,8 +276,7 @@ impl NotebookTree {
                  Notes are not deleted; they become unfiled (find them with search)."
             )
         } else {
-            "Notes inside are not deleted; they become unfiled (find them with search)."
-                .to_string()
+            "Notes inside are not deleted; they become unfiled (find them with search).".to_string()
         };
         let this = self.clone();
         confirm(
