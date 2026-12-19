@@ -1,7 +1,7 @@
 //! The middle column: a header (title, note count and sort / search / add
 //! buttons) followed by the scrollable list of notes for whatever is
-//! selected — a notebook, a folder's whole subtree, a tag, "All Notes", or
-//! full-text search results.
+//! selected — a notebook, a folder's whole subtree, a tag, "Quick Access"
+//! (notes explicitly pinned by the user), or full-text search results.
 //!
 //! Like [`crate::sidebar::NotebookTree`], this rebuilds its row widgets
 //! from scratch on every relevant change rather than using a
@@ -91,7 +91,7 @@ impl NoteList {
         let titles = GtkBox::new(Orientation::Vertical, 0);
         titles.set_hexpand(true);
         let header_title = Label::builder()
-            .label("All Notes")
+            .label("Quick Access")
             .halign(Align::Start)
             .css_classes(["al-note-list-title"])
             .build();
@@ -342,7 +342,9 @@ impl NoteList {
                 ws.notes_with_tag(tag_id).collect()
             } else {
                 match notebook_id {
-                    None => ws.all_notes().collect(),
+                    // "Quick Access": only notes explicitly pinned, not
+                    // every note — see `Workspace::pinned_notes`.
+                    None => ws.pinned_notes().collect(),
                     // Folders list their whole subtree; notebooks only their own.
                     Some(id) => match ws.notebook(id) {
                         Ok(nb) if nb.is_folder() => ws.notes_in_subtree(id).collect(),
@@ -375,7 +377,7 @@ impl NoteList {
                 .unwrap_or_else(|_| "Tag".to_string())
         } else {
             match notebook_id {
-                None => "All Notes".to_string(),
+                None => "Quick Access".to_string(),
                 Some(id) => ws
                     .notebook(id)
                     .map(|n| n.name.clone())

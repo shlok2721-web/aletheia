@@ -17,7 +17,8 @@ pub struct Note {
     pub id: NoteId,
 
     /// The notebook (folder) this note lives in. `None` means the note is
-    /// unfiled but still shows up under "All Notes".
+    /// unfiled; it won't show under "Quick Access" unless also `pinned`,
+    /// but is still reachable by search or by filing it into a notebook.
     pub notebook_id: Option<NotebookId>,
 
     pub title: String,

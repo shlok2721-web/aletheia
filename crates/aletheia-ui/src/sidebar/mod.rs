@@ -1,7 +1,7 @@
 //! The leftmost column: back/collapse + search at the top, then the
-//! [`notebook_tree::NotebookTree`] (which itself renders the "All Notes"
-//! row plus the nested notebook list). Matches the reference screenshot's
-//! first column.
+//! [`notebook_tree::NotebookTree`] (which itself renders the "Quick
+//! Access" row plus the nested notebook list). Matches the reference
+//! screenshot's first column.
 
 mod notebook_tree;
 

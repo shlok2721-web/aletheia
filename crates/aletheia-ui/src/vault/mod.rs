@@ -10,10 +10,19 @@
 //!
 //! Key derivation is deliberately slow (Argon2id), so it runs on a worker
 //! thread; failed attempts are additionally throttled with growing delays.
+//!
+//! Each note has a **Preview** toggle next to its title that renders the
+//! body as Markdown through the same `aletheia-render-gtk` engine the main
+//! note editor uses (headings, lists, tables, resizable images, ...) —
+//! not a second, lesser renderer just for the vault. A note always opens
+//! in the editable source view; preview is a per-note toggle, and the
+//! rendered buffer is cleared along with everything else on lock.
 
 mod crypto;
 
+use crate::editor::update_image_attrs_in_source;
 use crypto::{exists, vault_path, Vault, VaultNote, MIN_PASSPHRASE_CHARS};
+use aletheia_render_gtk::{MarkdownBuffer, Theme};
 use gtk::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -43,10 +52,15 @@ struct Ui {
     editor_stack: gtk::Stack,
     title: gtk::Entry,
     body: gtk::TextView,
+    body_stack: gtk::Stack,
+    view_toggle: gtk::Button,
+    preview: MarkdownBuffer,
+    preview_view: gtk::TextView,
     status: gtk::Label,
     // state
     vault: RefCell<Option<Vault>>,
     current: RefCell<Option<String>>,
+    preview_mode: Cell<bool>,
     dirty: Cell<bool>,
     loading: Cell<bool>,
     busy: Cell<bool>,
@@ -158,8 +172,17 @@ pub fn open(parent: &gtk::Window) {
 
     let title = gtk::Entry::builder()
         .placeholder_text("Title")
+        .hexpand(true)
         .css_classes(["al-vault-title-entry"])
         .build();
+    let view_toggle = gtk::Button::builder()
+        .css_classes(["al-view-mode-pill"])
+        .label("Preview")
+        .tooltip_text("Switch between editing and the rendered Markdown preview")
+        .build();
+    let title_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    title_row.append(&title);
+    title_row.append(&view_toggle);
     let body = gtk::TextView::builder()
         .wrap_mode(gtk::WrapMode::WordChar)
         .left_margin(24)
@@ -173,6 +196,32 @@ pub fn open(parent: &gtk::Window) {
         .child(&body)
         .vexpand(true)
         .build();
+    // The rendered Markdown view: the same `aletheia-render-gtk` engine the
+    // main note editor uses, so vault notes get identical formatting
+    // (headings, lists, tables, resizable images, ...) rather than a
+    // second, lesser renderer just for the vault.
+    let preview = MarkdownBuffer::new(Theme::dark());
+    let preview_view = gtk::TextView::builder()
+        .buffer(preview.buffer())
+        .editable(false)
+        .cursor_visible(false)
+        .wrap_mode(gtk::WrapMode::WordChar)
+        .left_margin(24)
+        .right_margin(24)
+        .top_margin(12)
+        .bottom_margin(24)
+        .pixels_below_lines(4)
+        .css_classes(["al-vault-body", "al-editor-preview"])
+        .build();
+    let preview_scroll = gtk::ScrolledWindow::builder()
+        .child(&preview_view)
+        .vexpand(true)
+        .build();
+    let body_stack = gtk::Stack::new();
+    body_stack.set_vexpand(true);
+    body_stack.add_named(&body_scroll, Some("source"));
+    body_stack.add_named(&preview_scroll, Some("preview"));
+    body_stack.set_visible_child_name("source");
     let status = gtk::Label::builder()
         .halign(gtk::Align::Start)
         .hexpand(true)
@@ -185,8 +234,8 @@ pub fn open(parent: &gtk::Window) {
     bar.append(&status);
     bar.append(&delete_btn);
     let editor = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    editor.append(&title);
-    editor.append(&body_scroll);
+    editor.append(&title_row);
+    editor.append(&body_stack);
     editor.append(&bar);
     let empty = gtk::Label::builder()
         .label("Nothing selected.\nCreate a note with “New”.")
@@ -224,9 +273,14 @@ pub fn open(parent: &gtk::Window) {
         editor_stack,
         title,
         body,
+        body_stack,
+        view_toggle,
+        preview,
+        preview_view,
         status,
         vault: RefCell::new(None),
         current: RefCell::new(None),
+        preview_mode: Cell::new(false),
         dirty: Cell::new(false),
         loading: Cell::new(false),
         busy: Cell::new(false),
@@ -237,6 +291,25 @@ pub fn open(parent: &gtk::Window) {
         save_source: RefCell::new(None),
     });
     ui.show_unlock();
+
+    // The renderer needs the concrete TextView to attach table/image child
+    // widgets to GtkTextBuffer anchors (same as the main note editor).
+    ui.preview.set_view(&ui.preview_view);
+    // Weak: the resize handler is stored on `ui.preview`, which `ui` itself
+    // owns, so a strong `ui` capture here would be a reference cycle.
+    {
+        let weak = Rc::downgrade(&ui);
+        ui.preview
+            .set_image_resize_handler(move |src, alt, width, offset| {
+                if let Some(ui) = weak.upgrade() {
+                    ui.persist_image_attrs(&src, &alt, width, offset);
+                }
+            });
+    }
+    {
+        let ui2 = ui.clone();
+        ui.view_toggle.connect_clicked(move |_| ui2.toggle_preview());
+    }
 
     // ---- signals -----------------------------------------------------------------
     {
@@ -448,6 +521,9 @@ impl Ui {
 
     fn show_empty(&self) {
         *self.current.borrow_mut() = None;
+        self.preview_mode.set(false);
+        self.body_stack.set_visible_child_name("source");
+        self.view_toggle.set_label("Preview");
         self.editor_stack.set_visible_child_name("empty");
     }
 
@@ -530,6 +606,65 @@ impl Ui {
         self.loading.set(false);
         self.status.set_label("Encrypted");
         self.editor_stack.set_visible_child_name("editor");
+        // Always open a note in the editable source view; the rendered
+        // preview is a toggle the person opts into per note, not a sticky
+        // mode carried over from whatever the previous note was showing.
+        self.preview_mode.set(false);
+        self.body_stack.set_visible_child_name("source");
+        self.view_toggle.set_label("Preview");
+    }
+
+    /// Flip between editing the raw Markdown and the rendered preview,
+    /// using the same `aletheia-render-gtk` engine as the main note editor.
+    fn toggle_preview(self: &Rc<Self>) {
+        if self.current.borrow().is_none() {
+            return;
+        }
+        let now_preview = !self.preview_mode.get();
+        self.preview_mode.set(now_preview);
+        if now_preview {
+            self.refresh_preview();
+            self.body_stack.set_visible_child_name("preview");
+            self.view_toggle.set_label("Edit");
+        } else {
+            self.body_stack.set_visible_child_name("source");
+            self.view_toggle.set_label("Preview");
+            self.body.grab_focus();
+        }
+    }
+
+    /// Re-render the preview from the current (possibly unsaved) body text.
+    fn refresh_preview(&self) {
+        let buf = self.body.buffer();
+        let text = buf.text(&buf.start_iter(), &buf.end_iter(), false);
+        self.preview.render(&text);
+    }
+
+    /// Write a GUI-selected image width back into the note's Markdown
+    /// source, mirroring `EditorPane::persist_image_attrs` in the main
+    /// editor: the change goes through `body`'s buffer so it rides the
+    /// vault's existing debounced-save path.
+    fn persist_image_attrs(self: &Rc<Self>, src: &str, alt: &str, width: u32, offset: i32) {
+        let buffer = self.body.buffer();
+        let text = buffer
+            .text(&buffer.start_iter(), &buffer.end_iter(), false)
+            .to_string();
+        let Some(updated) = update_image_attrs_in_source(&text, src, alt, width, offset) else {
+            return;
+        };
+        if updated == text {
+            return;
+        }
+        let cursor_offset = buffer.iter_at_mark(&buffer.get_insert()).offset();
+        buffer.begin_user_action();
+        let mut start = buffer.start_iter();
+        let mut end = buffer.end_iter();
+        buffer.delete(&mut start, &mut end);
+        let mut iter = buffer.start_iter();
+        buffer.insert(&mut iter, &updated);
+        let cursor = buffer.iter_at_offset(cursor_offset.min(buffer.char_count()));
+        buffer.place_cursor(&cursor);
+        buffer.end_user_action();
     }
 
     fn edited(self: &Rc<Self>) {
@@ -548,6 +683,12 @@ impl Ui {
                 ui.save_source.borrow_mut().take();
                 ui.flush();
                 ui.rebuild_list(None);
+                // Keep the rendered preview (if open) in sync — most
+                // notably after an image resize drag, which edits `body`'s
+                // buffer directly while the preview is what's on screen.
+                if ui.preview_mode.get() {
+                    ui.refresh_preview();
+                }
             }
         });
         *self.save_source.borrow_mut() = Some(id);
@@ -654,6 +795,11 @@ impl Ui {
         buf.set_enable_undo(false);
         buf.set_text("");
         buf.set_enable_undo(true);
+        // Plaintext must not linger in the rendered preview buffer either.
+        self.preview.render("");
+        self.preview_mode.set(false);
+        self.body_stack.set_visible_child_name("source");
+        self.view_toggle.set_label("Preview");
         while let Some(c) = self.list.first_child() {
             self.list.remove(&c);
         }

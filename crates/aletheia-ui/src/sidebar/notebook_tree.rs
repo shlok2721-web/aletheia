@@ -1,7 +1,7 @@
 //! [`NotebookTree`] — the recursive, expandable list of notebooks in the
 //! sidebar (the `Gen` / `GS-I > Arts` / `NCERT > Arts / Geography > ... /
-//! History > ...` tree in the reference screenshot), plus the "All Notes"
-//! pseudo-entry at the top.
+//! History > ...` tree in the reference screenshot), plus the "Quick
+//! Access" pseudo-entry at the top (notes explicitly pinned by the user).
 //!
 //! ## Implementation approach: rebuild-the-whole-tree-on-change
 //! Instead of a `GtkTreeListModel` + `GtkListView` (the "proper" GTK4 way
@@ -46,7 +46,7 @@ struct Inner {
     context_menu: gtk::Popover,
     rename_button: gtk::Button,
     delete_button: gtk::Button,
-    /// Row the context menu was opened on (`None` = the "All Notes" row).
+    /// Row the context menu was opened on (`None` = the "Quick Access" row).
     context_target: RefCell<Option<NotebookId>>,
     on_select: RefCell<Option<Box<dyn Fn(Option<NotebookId>)>>>,
     /// Fired after a structural change (create / rename / delete) so the
@@ -261,7 +261,8 @@ impl NotebookTree {
     }
 
     /// Deletes the entry and everything nested below it. Notes inside are
-    /// **kept** and become unfiled (still visible under "All Notes").
+    /// **kept** and become unfiled — findable with search, or by pinning
+    /// them into "Quick Access", but no longer filed under any notebook.
     fn delete(&self, id: NotebookId) {
         let state = self.inner.state.clone();
         let (name, nested) = {
@@ -272,10 +273,10 @@ impl NotebookTree {
         let detail = if nested > 0 {
             format!(
                 "This also deletes the {nested} entries nested inside it. \
-                 Notes are not deleted; they become unfiled and stay under All Notes."
+                 Notes are not deleted; they become unfiled (find them with search)."
             )
         } else {
-            "Notes inside are not deleted; they become unfiled and stay under All Notes."
+            "Notes inside are not deleted; they become unfiled (find them with search)."
                 .to_string()
         };
         let this = self.clone();
@@ -337,10 +338,11 @@ impl NotebookTree {
         let ws = state.workspace.borrow();
         let selected = *state.selected_notebook.borrow();
 
-        // "All Notes" pseudo-entry (None).
-        let total_notes = ws.all_notes().count();
+        // "Quick Access" pseudo-entry (None): only notes explicitly pinned
+        // by the user, not every note — see `Workspace::pinned_notes`.
+        let total_notes = ws.pinned_notes().count();
         self.inner.rows.append(&self.build_row(
-            "All Notes",
+            "Quick Access",
             total_notes,
             0,
             None,
@@ -502,7 +504,7 @@ impl NotebookTree {
         let row_for_menu = row.clone();
         right.connect_pressed(move |_, _, x, y| {
             *this.inner.context_target.borrow_mut() = id;
-            // "All Notes" can't be renamed or deleted.
+            // "Quick Access" can't be renamed or deleted.
             this.inner.rename_button.set_visible(id.is_some());
             this.inner.delete_button.set_visible(id.is_some());
             let Some(point) = row_for_menu.compute_point(

@@ -171,8 +171,18 @@ impl MarkdownBuffer {
     /// Parsing (`aletheia_markdown::parse_document`) happens inside this
     /// call so callers never need to depend on `aletheia-markdown`
     /// directly just to show a note.
+    ///
+    /// Scroll position is preserved across the rebuild below (see
+    /// `current_scroll` / restore at the end): `self.buffer.set_text("")`
+    /// briefly collapses the view's content to nothing, and GTK clamps the
+    /// `ScrolledWindow`'s vertical adjustment down with it. Without
+    /// restoring it, anything that re-renders a note already on screen —
+    /// most commonly, releasing an inline image's resize grip, which
+    /// rewrites the Markdown source and triggers a re-render on the next
+    /// autosave — would throw the reader back to the top of the note.
     pub fn render(&self, source: &str) {
         let blocks = aletheia_markdown::parse_document(source);
+        let scroll = self.current_scroll();
         self.buffer.set_text("");
         self.link_targets.borrow_mut().clear();
         *self.next_link_id.borrow_mut() = 0;
@@ -183,6 +193,28 @@ impl MarkdownBuffer {
         let mut iter = self.buffer.end_iter();
         let body = get(&self.tag_table, names::BODY);
         self.render_blocks(&blocks, &mut iter, &[body], 0);
+        self.restore_scroll(scroll);
+    }
+
+    /// Current vertical scroll value of the attached view, if any (see
+    /// `render`'s doc comment for why this is saved/restored).
+    fn current_scroll(&self) -> Option<(gtk::Adjustment, f64)> {
+        let adj = self.view.borrow().as_ref().and_then(|v| v.vadjustment())?;
+        let value = adj.value();
+        Some((adj, value))
+    }
+
+    /// Put the vertical scroll value back. Applied once immediately (covers
+    /// the common case where the rebuilt content is already tall enough)
+    /// and once more on the next idle pass, after image placeholders and
+    /// table widgets have had a chance to claim their layout space, in case
+    /// the first restore got clamped to a still-settling, shorter content
+    /// height.
+    fn restore_scroll(&self, scroll: Option<(gtk::Adjustment, f64)>) {
+        let Some((adj, value)) = scroll else { return };
+        adj.set_value(value);
+        let adj = adj.clone();
+        glib::idle_add_local_once(move || adj.set_value(value));
     }
 
     /// Given an iterator position (e.g. from a click/gesture in the

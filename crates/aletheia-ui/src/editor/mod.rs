@@ -545,6 +545,9 @@ impl EditorPane {
 
             *self.inner.current_note.borrow_mut() = Some(note_id);
             *state.selected_note.borrow_mut() = Some(note_id);
+            // Remember this as the note to reopen on next launch (see
+            // `AppState::new` / `AppState::note_opened`).
+            state.note_opened(note_id);
 
             self.inner.suppress_change_handler.set(true);
             self.inner.title_entry.set_text(&note.title);
@@ -571,7 +574,7 @@ impl EditorPane {
                     }
                     chain.join("  /  ")
                 }
-                None => "All Notes".to_string(),
+                None => "Unfiled".to_string(),
             };
             self.inner.breadcrumb.set_label(&breadcrumb_text);
         }
@@ -611,7 +614,7 @@ impl EditorPane {
                     }
                     chain.join("  /  ")
                 }
-                None => "All Notes".to_string(),
+                None => "Unfiled".to_string(),
             };
             (n.pinned, n.favorite, tags, nb)
         };
@@ -1846,7 +1849,10 @@ fn update_image_width_in_source(source: &str, src: &str, alt: &str, width: u32) 
     update_image_attrs_in_source(source, src, alt, width, 0)
 }
 
-fn update_image_attrs_in_source(
+/// Shared with the secret vault (`crate::vault`), which renders its notes
+/// through the same `aletheia-render-gtk` engine and needs the same
+/// write-the-resized-width-back-into-Markdown behavior for inline images.
+pub(crate) fn update_image_attrs_in_source(
     source: &str,
     src: &str,
     alt: &str,

@@ -156,6 +156,14 @@ pub struct UiConfig {
     pub content_width: i32,
     /// Height of the top bar in px (drag its bottom edge, or Settings).
     pub topbar_height: i32,
+    /// The note that was open when the app last closed (as a UUID string;
+    /// kept as a plain `String` here rather than `aletheia_core::NoteId` so
+    /// this crate doesn't need that dependency just to round-trip one id).
+    /// On the next launch this is what reopens, instead of landing on
+    /// "Quick Access" every time — see `app_window::restore_last_session`.
+    /// `None` until a note has ever been opened, or if the saved note no
+    /// longer exists.
+    pub last_opened_note: Option<String>,
 }
 
 impl Default for UiConfig {
@@ -180,6 +188,7 @@ impl Default for UiConfig {
             text_align: TextAlign::Left,
             content_width: DEFAULT_CONTENT_WIDTH,
             topbar_height: DEFAULT_TOPBAR_HEIGHT,
+            last_opened_note: None,
         }
     }
 }
@@ -281,6 +290,15 @@ impl UiConfig {
                         cfg.content_width = v;
                     }
                 }
+                "last_opened_note" => {
+                    // Validated for shape only (it must at least parse as a
+                    // `NoteId`); whether it still names an existing note is
+                    // checked against the workspace at startup (see
+                    // `app_window::restore_last_session`).
+                    if value.parse::<aletheia_core::NoteId>().is_ok() {
+                        cfg.last_opened_note = Some(value.to_string());
+                    }
+                }
                 "accent" | "bg_topbar" | "bg_panel1" | "bg_panel2" | "bg_panel3"
                 | "accent_panel1" | "accent_panel2" | "accent_panel3"
                     if valid_hex(value) =>
@@ -358,6 +376,7 @@ impl UiConfig {
              text_align={}\n\
              content_width={}\n\
              topbar_height={}\n\
+             last_opened_note={}\n\
              theme_rev={}\n",
             self.sidebar_width,
             self.notelist_width,
@@ -378,6 +397,7 @@ impl UiConfig {
             self.text_align.key(),
             self.content_width,
             self.topbar_height,
+            self.last_opened_note.as_deref().unwrap_or(""),
             THEME_REV,
         )
     }

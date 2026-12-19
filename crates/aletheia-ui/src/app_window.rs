@@ -724,15 +724,22 @@ impl AppWindow {
             });
         }
 
-        // --- initial selection: "All Notes", most recently updated note ---
-        // (an existing note, so it opens in view mode)
-        note_list.set_notebook(None, &state);
-        let first_note_id = state
-            .workspace
-            .borrow()
-            .all_notes()
-            .max_by_key(|n| n.updated_at)
-            .map(|n| n.id);
+        // --- initial selection: reopen the note that was open on last
+        // close (see `AppState::new`), landing the note list on whichever
+        // notebook actually contains it. If nothing was remembered (first
+        // launch) or that note is gone, fall back to the single most
+        // recently updated note overall, same as a freshly deleted note's
+        // fallback above — never defaulting to "Quick Access" just because
+        // it's first in the sidebar.
+        note_list.set_notebook(*state.selected_notebook.borrow(), &state);
+        let first_note_id = (*state.selected_note.borrow()).or_else(|| {
+            state
+                .workspace
+                .borrow()
+                .all_notes()
+                .max_by_key(|n| n.updated_at)
+                .map(|n| n.id)
+        });
         if let Some(id) = first_note_id {
             editor.load_note(id, &state);
             note_list.rebuild(&state);

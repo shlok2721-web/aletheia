@@ -67,12 +67,20 @@ impl Workspace {
         self.notes.values()
     }
 
+    /// Notes explicitly pinned by the user, across every notebook. Backs
+    /// the "Quick Access" entry in the far-left rail (see
+    /// `aletheia_ui::sidebar::notebook_tree`), which is deliberately *not*
+    /// every note — only the ones someone chose to pin stay one click away.
+    pub fn pinned_notes(&self) -> impl Iterator<Item = &Note> {
+        self.notes.values().filter(|n| n.pinned)
+    }
+
     /// Notes directly inside `notebook_id`. Pass `None` for unfiled notes.
     /// This does *not* recurse into sub-notebooks — the note list panel in
     /// the screenshot (middle column, e.g. selecting "Gen" shows 13 direct
-    /// notes) shows exactly one notebook's contents at a time; "All Notes"
-    /// in the far-left rail is the view that shows everything and is
-    /// implemented by just calling [`Self::all_notes`] instead.
+    /// notes) shows exactly one notebook's contents at a time; "Quick
+    /// Access" in the far-left rail is the pinned-only view and is
+    /// implemented by calling [`Self::pinned_notes`] instead.
     pub fn notes_in(&self, notebook_id: Option<NotebookId>) -> impl Iterator<Item = &Note> {
         self.notes
             .values()

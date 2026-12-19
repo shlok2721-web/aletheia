@@ -43,8 +43,9 @@ pub enum ViewMode {
 pub struct AppState {
     pub store: Rc<Store>,
     pub workspace: RefCell<Workspace>,
-    /// `None` means the "All Notes" pseudo-notebook (far-left icon rail
-    /// entry in the reference screenshot) is active.
+    /// `None` means the "Quick Access" pseudo-notebook (far-left icon rail
+    /// entry in the reference screenshot) is active — notes explicitly
+    /// pinned there, not every note (see `aletheia_core::Workspace::pinned_notes`).
     pub selected_notebook: RefCell<Option<NotebookId>>,
     pub selected_note: RefCell<Option<NoteId>>,
     /// Active tag filter (sidebar "TAGS" section). `None` = no filter.
@@ -59,22 +60,52 @@ pub type SharedState = Rc<AppState>;
 impl AppState {
     pub fn new(store: Store, mut workspace: Workspace) -> SharedState {
         seed_first_run(&store, &mut workspace);
+        let ui = UiConfig::load();
+        // Reopen whatever note was open when the app last closed, rather
+        // than always landing on "Quick Access" — but only if it still
+        // exists (it may have been deleted since, from this machine or
+        // another synced copy).
+        let last_note: Option<NoteId> = ui
+            .last_opened_note
+            .as_deref()
+            .and_then(|s| s.parse().ok())
+            .filter(|id| workspace.note(*id).is_ok());
+        let last_notebook = last_note.and_then(|id| workspace.note(id).ok()?.notebook_id);
         Rc::new(Self {
             store: Rc::new(store),
             workspace: RefCell::new(workspace),
-            selected_notebook: RefCell::new(None),
-            selected_note: RefCell::new(None),
+            selected_notebook: RefCell::new(last_notebook),
+            selected_note: RefCell::new(last_note),
             selected_tag: RefCell::new(None),
             // Opening an existing note starts in `Preview`; a freshly created
             // note switches to `Source` explicitly (see `EditorPane::load_note`).
             view_mode: RefCell::new(ViewMode::Preview),
-            ui: RefCell::new(UiConfig::load()),
+            ui: RefCell::new(ui),
         })
     }
 
     /// Write the current UI settings (pane widths, zoom, ...) to disk.
     pub fn save_ui_config(&self) {
         self.ui.borrow().save();
+    }
+
+    /// Remember `id` as the note to reopen on next launch (see `Self::new`).
+    /// Called whenever a note is actually opened in the editor, not on
+    /// every keystroke — so this is a plain save, not debounced.
+    pub fn note_opened(&self, id: NoteId) {
+        let changed = {
+            let mut ui = self.ui.borrow_mut();
+            let new = Some(id.to_string());
+            if ui.last_opened_note == new {
+                false
+            } else {
+                ui.last_opened_note = new;
+                true
+            }
+        };
+        if changed {
+            self.save_ui_config();
+        }
     }
 
     /// Persist the currently-selected note's body and bump its
