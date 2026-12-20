@@ -118,6 +118,8 @@ const EDITOR_SCALE_RULES: &[(&str, f64)] = &[
     (".al-editor-title-entry", 22.0),
     (".al-view-mode-pill", 9.0),
     (".al-editor-source", 10.5),
+    (".al-textedit-view", 10.5),
+    (".al-textedit-status-label", 9.0),
     (".al-editor-preview", 12.0),
     ("label.al-tc", 10.5),
     (".al-editor-search-count", 8.5),

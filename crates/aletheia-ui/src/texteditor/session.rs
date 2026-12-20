@@ -1,0 +1,121 @@
+//! Saved state of the text editor: which files are open as tabs, which one
+//! is active, and where the caret / scroll position was in each. Stored as
+//! `~/.config/aletheia/text-editor.json`, separate from the notes UI config.
+//! Only paths and positions are stored — file contents are never copied.
+
+use crate::config::config_dir;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct TabState {
+    pub path: PathBuf,
+    /// 0-based line of the caret.
+    #[serde(default)]
+    pub cursor_line: usize,
+    /// 0-based first visible line.
+    #[serde(default)]
+    pub top_line: usize,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Session {
+    #[serde(default)]
+    pub tabs: Vec<TabState>,
+    #[serde(default)]
+    pub active: Option<usize>,
+    #[serde(default)]
+    pub width: Option<i32>,
+    #[serde(default)]
+    pub height: Option<i32>,
+    #[serde(default)]
+    pub maximized: bool,
+}
+
+pub fn session_path() -> PathBuf {
+    config_dir().join("text-editor.json")
+}
+
+impl Session {
+    /// A missing or unreadable file yields an empty session.
+    pub fn load() -> Self {
+        let Ok(text) = std::fs::read_to_string(session_path()) else {
+            return Self::default();
+        };
+        match serde_json::from_str::<Session>(&text) {
+            Ok(mut s) => {
+                // Files that no longer exist can't be reopened.
+                let before = s.tabs.len();
+                let active_path = s.active.and_then(|i| s.tabs.get(i)).map(|t| t.path.clone());
+                s.tabs.retain(|t| t.path.exists());
+                if s.tabs.len() != before {
+                    s.active = active_path.and_then(|p| s.tabs.iter().position(|t| t.path == p));
+                }
+                s
+            }
+            Err(e) => {
+                log::warn!("ignoring unreadable {}: {e}", session_path().display());
+                Self::default()
+            }
+        }
+    }
+
+    /// Atomic write (temp file + rename) of the session, skipped when it is
+    /// identical to what `last` says was written before. Failures are logged,
+    /// never fatal.
+    pub fn save_if_changed(&self, last: &mut String) {
+        let json = match serde_json::to_string_pretty(self) {
+            Ok(j) => j,
+            Err(e) => {
+                log::warn!("cannot serialize text editor session: {e}");
+                return;
+            }
+        };
+        if *last == json {
+            return;
+        }
+        let dir = config_dir();
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            log::warn!("cannot create {}: {e}", dir.display());
+            return;
+        }
+        let path = session_path();
+        let tmp = path.with_extension("json.tmp");
+        match std::fs::write(&tmp, &json).and_then(|_| std::fs::rename(&tmp, &path)) {
+            Ok(()) => *last = json,
+            Err(e) => log::warn!("cannot save {}: {e}", path.display()),
+        }
+    }
+
+    pub fn position_of(&self, path: &std::path::Path) -> (usize, usize) {
+        self.tabs
+            .iter()
+            .find(|t| t.path == path)
+            .map(|t| (t.cursor_line, t.top_line))
+            .unwrap_or((0, 0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roundtrips_and_tolerates_missing_fields() {
+        let s = Session {
+            tabs: vec![TabState {
+                path: "/tmp/a.txt".into(),
+                cursor_line: 4,
+                top_line: 2,
+            }],
+            active: Some(0),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&s).unwrap();
+        let back: Session = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.tabs[0].cursor_line, 4);
+        let sparse: Session = serde_json::from_str(r#"{"tabs":[{"path":"/x"}]}"#).unwrap();
+        assert_eq!(sparse.tabs[0].top_line, 0);
+        assert_eq!(sparse.active, None);
+    }
+}

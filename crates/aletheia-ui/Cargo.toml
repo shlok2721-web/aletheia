@@ -16,6 +16,7 @@ aletheia-icons.workspace      = true
 aletheia-render-gtk.workspace = true
 gtk.workspace                = true
 gdk.workspace                 = true
+sourceview5.workspace         = true
 gio.workspace                 = true
 glib.workspace                = true
 pango.workspace               = true
@@ -30,17 +31,7 @@ zeroize.workspace             = true
 
 [dev-dependencies]
 
-# NOTE: `libadwaita` and `sourceview5` are declared in the workspace's
-# [workspace.dependencies] (root Cargo.toml) but deliberately NOT added
-# here yet — nothing in this crate uses them today. They are left defined
-# at the workspace level because both are near-term, planned additions:
-#   - sourceview5::View (a drop-in-ish replacement for gtk::TextView) for
-#     the source editor, to get syntax highlighting of fenced code blocks
-#     and line numbers — see the editor pane TODO in HANDOFF.md.
-#   - libadwaita for adw::ToastOverlay (surfacing "autosave failed"/"note
-#     deleted, undo?" notifications) and possibly adw::Application for
-#     better platform integration.
-# Add them to the list above (`sourceview5.workspace = true`,
-# `libadwaita.workspace = true`) when you actually start that work, rather
-# than carrying an unused dependency (slower builds for no benefit) in the
-# meantime.
+# NOTE: `libadwaita` is declared in the workspace's [workspace.dependencies]
+# but deliberately NOT added here yet — nothing in this crate uses it today.
+# `sourceview5` is used by `texteditor` (the `--text-editor` mode): syntax
+# colouring from the generated GtkSourceView scheme and line numbers.

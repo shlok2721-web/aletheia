@@ -16,10 +16,9 @@
 //!    document (GtkSourceView's equivalent of a VS Code / Zed color-theme
 //!    file: per-token colors for `def:comment`, `def:string`,
 //!    `markup:heading`, line numbers, current-line, bracket-match, ...).
-//!    **Not wired up to a live widget yet** — the source editor is
-//!    currently a plain `gtk::TextView` (see `aletheia-ui/src/editor/mod.rs`),
-//!    and `sourceview5` is a declared-but-unused workspace dependency (see
-//!    the note in `aletheia-ui/Cargo.toml`). This function exists now so
+//!    **Used by the `--text-editor` mode** (`aletheia-ui/src/texteditor`):
+//!    its `sourceview5` views load this scheme to colour raw, unrendered text.
+//!    The notes editor's source pane is still a plain `gtk::TextView`. This function exists so
 //!    the *one* palette in `theme.rs` is already the single source of
 //!    truth for both surfaces on the day that migration happens — the
 //!    fenced-code-block token colors it describes (keyword/string/number/
@@ -121,6 +120,24 @@ pub fn generate_scheme_xml(theme: &Theme, id: &str, display_name: &str) -> Strin
   <style name="markup:list-marker"   foreground="{list_marker}" bold="true"/>
   <style name="markup:raw-inline"    foreground="{inline_code_fg}" background="{inline_code_bg}"/>
   <style name="markup:raw-block"     foreground="{code_fg}" background="{code_bg}"/>
+
+  <!-- The ids GtkSourceView's own language files (markdown, plain code, ...)
+       actually map to; this is what colours the *unrendered* text of the
+       text editor (`--text-editor`). -->
+  <style name="def:heading"          foreground="{heading1}" bold="true"/>
+  <style name="def:emphasis"         foreground="{italic_fg}" italic="true"/>
+  <style name="def:strong-emphasis"  foreground="{bold_fg}" bold="true"/>
+  <style name="def:strikethrough"    foreground="{strike_fg}" strikethrough="true"/>
+  <style name="def:inline-code"      foreground="{inline_code_fg}" background="{inline_code_bg}"/>
+  <style name="def:preformatted-section" foreground="{code_fg}" background="{code_bg}"/>
+  <style name="def:list-marker"      foreground="{list_marker}" bold="true"/>
+  <style name="def:link-text"        foreground="{link}" underline="single"/>
+  <style name="def:link-symbol"      foreground="{comment}"/>
+  <style name="def:underlined"       foreground="{link}" underline="single"/>
+  <style name="def:character"        use-style="def:string"/>
+  <style name="def:special-constant" use-style="def:constant"/>
+  <style name="def:shebang"          foreground="{comment}" bold="true"/>
+  <style name="def:doc-comment-element" use-style="def:comment"/>
 </style-scheme>
 "#,
         fg = e.foreground,

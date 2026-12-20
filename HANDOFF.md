@@ -14,6 +14,33 @@ whatever errors come up.** That is expected, not a sign anything is
 fundamentally wrong. See "Most likely first compile errors" below for a
 prioritized list of exactly where to look.
 
+## Text editor mode: `aletheia --text-editor [files…]` (NOT compiled)
+
+Source-only. First step is still `cargo build --workspace` (Cargo.lock needs
+to pick up `sourceview5`, now a dependency of `aletheia-ui`).
+
+- Separate mode and application id (`org.aletheia.Aletheia.TextEditor`): no
+  SQLite, no Markdown rendering. **Tabs were removed from the normal notes
+  editor** (`editor/mod.rs`, `UiConfig::open_tabs/active_tab`); they live only in
+  `aletheia-ui/src/texteditor/`.
+- `texteditor/tabs.rs` (the old tab bar, now path-based with close veto),
+  `doc.rs` (per-file `sourceview5` buffer + progressive loader), `bigfile.rs`
+  (GTK-free chunk index + unit tests), `session.rs` (open tabs / active tab /
+  caret + scroll line in `~/.config/aletheia/text-editor.json`, unit test),
+  `mod.rs` (window, shortcuts, status bar).
+- Unrendered text colours: `scheme.rs` now emits the real GtkSourceView ids
+  (`def:heading`, `def:emphasis`, `def:inline-code`, …) from the palette; the
+  views load that scheme.
+- Big files: first ~160 KiB is shown immediately; a thread indexes the rest;
+  unloaded chunks are padded with one empty line per line (line numbers and
+  scrollbar are right); chunks are swapped in viewport-first. Ctrl+G jumps to a
+  line or `NN%`; its destination loads first. A file is read-only until fully
+  loaded. Known limits: memory is ~ one text-buffer line per file line, so
+  multi-GB files with hundreds of millions of lines are heavy; non-UTF-8 files
+  open read-only.
+- Eyeball first: scroll position stability while chunks above the viewport are
+  replaced, `Key::End` while loading, and the `def:*` colours in Markdown.
+
 ## Premium Neutral UI pass (NOT compiled)
 
 Source-only. Summary of what changed:

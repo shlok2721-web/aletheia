@@ -1121,3 +1121,11 @@ window.al-vault passwordentry:focus-within {
 .al-tab:hover { opacity: 1; }
 .al-tab.active { opacity: 1; background: alpha(currentColor, 0.08); }
 .al-tab-dirty-dot { color: @accent_color; }
+
+/* Text editor mode (`aletheia --text-editor`) */
+.al-textedit-status { padding: 3px 14px; border-top: 1px solid alpha(currentColor, 0.08); }
+.al-textedit-status-label { opacity: 0.65; font-size: 9pt; }
+.al-textedit-scroller { border: none; }
+.al-tab-bar-row { padding-bottom: 0; }
+.al-tab-close { opacity: 0.5; min-width: 16px; min-height: 16px; padding: 0; }
+.al-tab:hover .al-tab-close, .al-tab.active .al-tab-close { opacity: 1; }

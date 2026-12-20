@@ -34,6 +34,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 const APP_ID: &str = "org.aletheia.Aletheia";
+/// The text editor is its own application (own single-instance scope), so
+/// `aletheia --text-editor file` never lands in a running notes window and
+/// vice versa.
+const TEXT_EDITOR_APP_ID: &str = "org.aletheia.Aletheia.TextEditor";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Make the window / taskbar / alt-tab icon the real Aletheia logo.
@@ -53,10 +57,28 @@ fn main() -> glib::ExitCode {
     env_logger::init();
     log::info!("starting Aletheia v{VERSION}");
 
+    // `--text-editor`: multi-tab editor for external files (no notes
+    // database, no Markdown rendering). Decided before the application is
+    // built because it selects the application id.
+    let text_editor = std::env::args().skip(1).any(|a| a == "--text-editor");
+
     let app = gtk::Application::builder()
-        .application_id(APP_ID)
+        .application_id(if text_editor {
+            TEXT_EDITOR_APP_ID
+        } else {
+            APP_ID
+        })
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
+
+    app.add_main_option(
+        "text-editor",
+        glib::Char::from(0u8),
+        glib::OptionFlags::NONE,
+        glib::OptionArg::None,
+        "Open the multi-tab text editor for files (no notes database); pass file paths to open them",
+        None,
+    );
 
     // `--editUI` (alias `--edit-ui`): live-edit the UI. Creates and opens
     // ~/.config/aletheia/user.css, reloads it on every save, and outlines
@@ -87,6 +109,31 @@ fn main() -> glib::ExitCode {
         register_app_icon();
         aletheia_ui::style::load();
     });
+
+    if text_editor {
+        // Files from the command line become tabs; with no files the saved
+        // session (open tabs, active tab, positions) is restored.
+        let editor: Rc<RefCell<Option<Rc<aletheia_ui::texteditor::TextEditorWindow>>>> =
+            Rc::default();
+        let get_editor = {
+            let editor = editor.clone();
+            move |app: &gtk::Application| {
+                let mut slot = editor.borrow_mut();
+                slot.get_or_insert_with(|| aletheia_ui::texteditor::TextEditorWindow::new(app))
+                    .clone()
+            }
+        };
+        {
+            let get_editor = get_editor.clone();
+            app.connect_open(move |app, files, _hint| {
+                let paths: Vec<std::path::PathBuf> =
+                    files.iter().filter_map(|f| f.path()).collect();
+                get_editor(app).open_paths(&paths);
+            });
+        }
+        app.connect_activate(move |app| get_editor(app).present());
+        return app.run();
+    }
 
     // Markdown files handed over by the file manager / `xdg-open`: each one
     // opens fullscreen in the rendered viewer (no notes database involved).

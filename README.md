@@ -45,6 +45,18 @@ First run creates `~/.local/share/aletheia/aletheia.db` (Linux; see
 `dirs` crate) with an empty schema — the app starts with no notebooks or
 notes. There is no seed-data/onboarding flow yet (see HANDOFF.md).
 
+## Text editor mode
+
+```sh
+cargo run --bin aletheia -- --text-editor [file ...]
+```
+
+A multi-tab editor for external files only (the notes database is not
+touched). Open tabs and caret/scroll positions are restored on the next
+launch; tabs you don't switch to are not read. Big files open instantly and
+fill in progressively. Shortcuts: Ctrl+O open, Ctrl+S save, Ctrl+W close tab,
+Ctrl+Tab switch, Ctrl+G go to line or `75%`, Ctrl+F / Ctrl+H find / replace.
+
 ## Running tests
 
 ```sh

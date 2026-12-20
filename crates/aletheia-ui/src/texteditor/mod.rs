@@ -1,0 +1,726 @@
+//! `aletheia --text-editor`: a multi-tab plain-text editor for **external
+//! files**. It is a separate mode — it never opens the notes database, shows
+//! no Markdown rendering and no notebooks — and the normal notes mode has no
+//! tabs.
+//!
+//! * Every file is its own tab with its own buffer (undo history, caret and
+//!   scroll position survive tab switches).
+//! * The open tabs, the active tab and each file's caret/scroll line are saved
+//!   to `~/.config/aletheia/text-editor.json` ([`session`]) and restored on the
+//!   next start. Restored tabs are **not read** until you switch to them.
+//! * Raw (unrendered) text is coloured by a GtkSourceView scheme generated
+//!   from the app palette (`aletheia_render_gtk::scheme`), language picked
+//!   from the file name (Markdown included).
+//! * Big files open at once and fill in progressively — see [`bigfile`] and
+//!   [`doc`].
+//!
+//! Shortcuts: Ctrl+O open · Ctrl+S save · Ctrl+Shift+S save all · Ctrl+W close
+//! tab · Ctrl+Tab / Ctrl+Shift+Tab (or Ctrl+PgDn/PgUp) switch tabs · Ctrl+G
+//! go to line (`1200`) or percentage (`75%`) · Ctrl+F find · Ctrl+H replace ·
+//! Ctrl +/-/0 zoom · F11 fullscreen.
+
+mod bigfile;
+mod doc;
+mod session;
+mod tabs;
+
+use crate::config::UiConfig;
+use crate::style;
+use crate::widgets::{prompt_text, FindBar};
+use doc::{Doc, DocEvent, DocHook, Jump};
+use gio::prelude::*;
+use gtk::prelude::*;
+use session::{Session, TabState};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::rc::{Rc, Weak};
+use tabs::TabBar;
+
+const APP_TITLE: &str = "Aletheia Text Editor";
+/// How often the caret/scroll positions are written to the session file
+/// (only when something actually changed).
+const SESSION_SAVE_SECS: u32 = 10;
+
+struct Inner {
+    window: gtk::ApplicationWindow,
+    tabs: Rc<TabBar>,
+    stack: gtk::Stack,
+    docs: RefCell<HashMap<PathBuf, Rc<Doc>>>,
+    find_bar: FindBar,
+    pos_label: gtk::Label,
+    lang_label: gtk::Label,
+    msg_label: gtk::Label,
+    cfg: Rc<RefCell<UiConfig>>,
+    scheme: Option<sourceview5::StyleScheme>,
+    /// Session as read at start-up: caret/scroll positions for restored tabs.
+    session: RefCell<Session>,
+    last_saved: RefCell<String>,
+    /// Set once the user confirmed closing the window.
+    quitting: Cell<bool>,
+}
+
+pub struct TextEditorWindow {
+    inner: Rc<Inner>,
+}
+
+impl TextEditorWindow {
+    /// Build the window, restore last session's tabs (only the active one is
+    /// read from disk) and show it.
+    pub fn new(app: &gtk::Application) -> Rc<Self> {
+        sourceview5::init();
+        let cfg = Rc::new(RefCell::new(UiConfig::load()));
+        style::apply_ui(&cfg.borrow());
+        let scheme = load_scheme(&cfg.borrow());
+        let session = Session::load();
+
+        let window = gtk::ApplicationWindow::builder()
+            .application(app)
+            .title(APP_TITLE)
+            .default_width(session.width.unwrap_or(1100))
+            .default_height(session.height.unwrap_or(760))
+            .css_classes(["al-window"])
+            .build();
+        if session.maximized {
+            window.maximize();
+        }
+
+        let tabs = TabBar::new();
+        let stack = gtk::Stack::builder().hexpand(true).vexpand(true).build();
+        let (empty, open_btn) = empty_page();
+        stack.add_named(&empty, Some("empty"));
+        stack.set_visible_child_name("empty");
+
+        let find_bar = FindBar::new();
+        find_bar.widget().set_halign(gtk::Align::Fill);
+        find_bar.widget().set_valign(gtk::Align::Start);
+        let overlay = gtk::Overlay::new();
+        overlay.set_child(Some(&stack));
+        overlay.add_overlay(find_bar.widget());
+
+        let msg_label = status_label(true);
+        let pos_label = status_label(false);
+        let lang_label = status_label(false);
+        let status = gtk::Box::new(gtk::Orientation::Horizontal, 18);
+        status.add_css_class("al-textedit-status");
+        status.append(&msg_label);
+        status.append(&pos_label);
+        status.append(&lang_label);
+
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        root.append(tabs.widget());
+        root.append(&overlay);
+        root.append(&status);
+        window.set_child(Some(&root));
+
+        let this = Rc::new(Self {
+            inner: Rc::new(Inner {
+                window,
+                tabs,
+                stack,
+                docs: RefCell::new(HashMap::new()),
+                find_bar,
+                pos_label,
+                lang_label,
+                msg_label,
+                cfg,
+                scheme,
+                session: RefCell::new(session.clone()),
+                last_saved: RefCell::new(String::new()),
+                quitting: Cell::new(false),
+            }),
+        });
+        {
+            let weak = this.weak();
+            open_btn.connect_clicked(move |_| {
+                if let Some(this) = Self::from_weak(&weak) {
+                    this.open_dialog();
+                }
+            });
+        }
+        this.wire_tabs();
+        this.wire_keys();
+        this.wire_window();
+        this.update_status();
+
+        // Restore last session: every tab is added unloaded, only the active
+        // one is activated (= read).
+        let paths: Vec<PathBuf> = session.tabs.iter().map(|t| t.path.clone()).collect();
+        this.inner.tabs.restore(&paths, session.active);
+
+        this.inner.window.present();
+        this
+    }
+
+    pub fn present(&self) {
+        self.inner.window.present();
+    }
+
+    /// Open files as tabs (the last one becomes active). Already-open files
+    /// are just activated.
+    pub fn open_paths(&self, paths: &[PathBuf]) {
+        let files: Vec<&PathBuf> = paths
+            .iter()
+            .filter(|p| {
+                let dir = p.is_dir();
+                if dir {
+                    log::warn!("{} is a directory; skipped", p.display());
+                }
+                !dir
+            })
+            .collect();
+        let n = files.len();
+        for (i, p) in files.into_iter().enumerate() {
+            self.inner.tabs.open(p, i + 1 == n);
+        }
+        self.inner.window.present();
+    }
+
+    fn weak(&self) -> Weak<Inner> {
+        Rc::downgrade(&self.inner)
+    }
+
+    fn from_weak(w: &Weak<Inner>) -> Option<Self> {
+        w.upgrade().map(|inner| Self { inner })
+    }
+
+    fn active_doc(&self) -> Option<Rc<Doc>> {
+        let p = self.inner.tabs.active_path()?;
+        self.inner.docs.borrow().get(&p).cloned()
+    }
+
+    // --- tabs ---------------------------------------------------------------
+
+    fn make_hook(&self) -> DocHook {
+        let weak = self.weak();
+        Rc::new(move |path: &Path, ev: DocEvent| {
+            let Some(this) = Self::from_weak(&weak) else {
+                return;
+            };
+            match ev {
+                DocEvent::Dirty(d) => this.inner.tabs.set_dirty(path, d),
+                DocEvent::Cursor | DocEvent::Progress => {
+                    if this.inner.tabs.active_path().as_deref() == Some(path) {
+                        this.update_status();
+                    }
+                }
+                DocEvent::Finished => {
+                    if this.inner.tabs.active_path().as_deref() == Some(path) {
+                        this.point_find_bar_at_active();
+                        this.update_status();
+                    }
+                }
+            }
+        })
+    }
+
+    fn wire_tabs(&self) {
+        let weak = self.weak();
+        self.inner.tabs.connect_activate(move |path, _first_time| {
+            let Some(this) = Self::from_weak(&weak) else {
+                return;
+            };
+            this.show_tab(path);
+        });
+
+        let weak = self.weak();
+        self.inner.tabs.connect_closed(move |path| {
+            let Some(this) = Self::from_weak(&weak) else {
+                return;
+            };
+            let doc = this.inner.docs.borrow_mut().remove(path);
+            if let Some(doc) = doc {
+                this.inner.stack.remove(&doc.scroller);
+            }
+            this.inner.session.borrow_mut().tabs.retain(|t| t.path != path);
+        });
+
+        let weak = self.weak();
+        self.inner.tabs.connect_all_closed(move || {
+            let Some(this) = Self::from_weak(&weak) else {
+                return;
+            };
+            this.inner.find_bar.close();
+            this.inner.stack.set_visible_child_name("empty");
+            this.inner.window.set_title(Some(APP_TITLE));
+            this.update_status();
+            this.persist_session();
+        });
+
+        let weak = self.weak();
+        self.inner.tabs.connect_close_request(move |path| {
+            let Some(this) = Self::from_weak(&weak) else {
+                return true;
+            };
+            let doc = this.inner.docs.borrow().get(path).cloned();
+            match doc {
+                Some(doc) if doc.is_dirty() => {
+                    this.confirm_close_tab(doc);
+                    false
+                }
+                _ => true,
+            }
+        });
+    }
+
+    /// Make `path`'s document the visible one, creating and loading it the
+    /// first time the tab is shown.
+    fn show_tab(&self, path: &Path) {
+        let existing = self.inner.docs.borrow().get(path).cloned();
+        let doc = match existing {
+            Some(d) => d,
+            None => {
+                let restore = self.inner.session.borrow().position_of(path);
+                let doc = Doc::new(path, self.inner.scheme.as_ref(), restore, self.make_hook());
+                self.inner
+                    .stack
+                    .add_named(&doc.scroller, Some(&path.display().to_string()));
+                self.inner
+                    .docs
+                    .borrow_mut()
+                    .insert(path.to_path_buf(), doc.clone());
+                // Lazy: the file is read here, the first time its tab is shown.
+                doc.load();
+                doc
+            }
+        };
+        self.inner
+            .stack
+            .set_visible_child_name(&path.display().to_string());
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        self.inner
+            .window
+            .set_title(Some(&format!("{name} — {APP_TITLE}")));
+        self.point_find_bar_at_active();
+        self.update_status();
+        doc.focus();
+        self.persist_session();
+    }
+
+    fn point_find_bar_at_active(&self) {
+        if let Some(doc) = self.active_doc() {
+            self.inner.find_bar.set_target(
+                doc.buffer.upcast_ref::<gtk::TextBuffer>(),
+                doc.view.upcast_ref::<gtk::TextView>(),
+                &doc.match_tag,
+                &doc.active_tag,
+                !doc.is_loading() && doc.blocked_reason().is_none(),
+            );
+        }
+    }
+
+    fn confirm_close_tab(&self, doc: Rc<Doc>) {
+        let name = file_name(&doc.path);
+        let dialog = gtk::AlertDialog::builder()
+            .message(format!("Save changes to “{name}”?"))
+            .detail("Your changes will be lost if you don't save them.")
+            .modal(true)
+            .buttons(["Cancel", "Discard", "Save"])
+            .cancel_button(0)
+            .default_button(2)
+            .build();
+        let weak = self.weak();
+        dialog.choose(
+            Some(&self.inner.window),
+            gio::Cancellable::NONE,
+            move |res| {
+                let Some(this) = Self::from_weak(&weak) else {
+                    return;
+                };
+                match res {
+                    Ok(1) => this.inner.tabs.close_path(&doc.path),
+                    Ok(2) => match doc.save() {
+                        Ok(()) => this.inner.tabs.close_path(&doc.path),
+                        Err(e) => this.show_error(&e),
+                    },
+                    _ => {}
+                }
+            },
+        );
+    }
+
+    // --- actions ----------------------------------------------------------
+
+    fn open_dialog(&self) {
+        let dialog = gtk::FileDialog::builder()
+            .title("Open files")
+            .modal(true)
+            .build();
+        let weak = self.weak();
+        dialog.open_multiple(
+            Some(&self.inner.window),
+            gio::Cancellable::NONE,
+            move |res| {
+                let (Ok(list), Some(this)) = (res, Self::from_weak(&weak)) else {
+                    return;
+                };
+                let mut paths = Vec::new();
+                for i in 0..list.n_items() {
+                    if let Some(file) = list.item(i).and_then(|o| o.downcast::<gio::File>().ok()) {
+                        if let Some(p) = file.path() {
+                            paths.push(p);
+                        }
+                    }
+                }
+                this.open_paths(&paths);
+            },
+        );
+    }
+
+    fn save_active(&self) {
+        if let Some(doc) = self.active_doc() {
+            if let Err(e) = doc.save() {
+                self.show_error(&e);
+            }
+        }
+    }
+
+    fn save_all(&self) {
+        let docs: Vec<Rc<Doc>> = self.inner.docs.borrow().values().cloned().collect();
+        for doc in docs.into_iter().filter(|d| d.is_dirty()) {
+            if let Err(e) = doc.save() {
+                self.show_error(&e);
+            }
+        }
+    }
+
+    fn show_error(&self, msg: &str) {
+        gtk::AlertDialog::builder()
+            .message("Aletheia Text Editor")
+            .detail(msg)
+            .modal(true)
+            .buttons(["OK"])
+            .build()
+            .choose(
+                Some(&self.inner.window),
+                gio::Cancellable::NONE,
+                |_| {},
+            );
+    }
+
+    fn goto_prompt(&self) {
+        let weak = self.weak();
+        prompt_text(
+            Some(self.inner.window.upcast_ref::<gtk::Window>()),
+            "Go to line (e.g. 1200) or position (e.g. 75%)",
+            "",
+            "Go",
+            move |text| {
+                let Some(this) = Self::from_weak(&weak) else {
+                    return;
+                };
+                let Some(doc) = this.active_doc() else {
+                    return;
+                };
+                if let Some(jump) = parse_jump(&text) {
+                    doc.goto(jump);
+                    doc.focus();
+                }
+            },
+        );
+    }
+
+    fn zoom(&self, steps: i32, reset: bool) {
+        let mut c = self.inner.cfg.borrow_mut();
+        if reset {
+            c.reset_zoom();
+        } else {
+            c.zoom_by(steps);
+        }
+        style::apply_ui(&c);
+        c.save();
+    }
+
+    // --- status bar ---------------------------------------------------------
+
+    fn update_status(&self) {
+        let Some(doc) = self.active_doc() else {
+            self.inner.pos_label.set_label("");
+            self.inner.lang_label.set_label("");
+            self.inner.msg_label.set_label("");
+            return;
+        };
+        let (line, col) = doc.cursor_pos();
+        self.inner.pos_label.set_label(&format!(
+            "Ln {}, Col {}  ·  {} lines",
+            group(line),
+            col,
+            group(doc.total_lines())
+        ));
+        self.inner.lang_label.set_label(&doc.language_name());
+        self.inner
+            .msg_label
+            .set_label(&doc.status_text().unwrap_or_default());
+    }
+
+    // --- session --------------------------------------------------------------
+
+    fn persist_session(&self) {
+        let (paths, active) = self.inner.tabs.snapshot();
+        let tabs = {
+            let docs = self.inner.docs.borrow();
+            let saved = self.inner.session.borrow();
+            paths
+                .into_iter()
+                .map(|path| {
+                    let (cursor_line, top_line) = match docs.get(&path) {
+                        Some(d) => d.saved_position(),
+                        None => saved.position_of(&path),
+                    };
+                    TabState {
+                        path,
+                        cursor_line,
+                        top_line,
+                    }
+                })
+                .collect()
+        };
+        let w = &self.inner.window;
+        let fullscreen = w.is_fullscreen();
+        let session = Session {
+            tabs,
+            active,
+            width: if w.is_maximized() || fullscreen {
+                self.inner.session.borrow().width
+            } else {
+                Some(w.width())
+            },
+            height: if w.is_maximized() || fullscreen {
+                self.inner.session.borrow().height
+            } else {
+                Some(w.height())
+            },
+            maximized: w.is_maximized(),
+        };
+        session.save_if_changed(&mut self.inner.last_saved.borrow_mut());
+    }
+
+    // --- window & keys --------------------------------------------------------
+
+    fn wire_window(&self) {
+        let weak = self.weak();
+        self.inner.window.connect_close_request(move |_| {
+            let Some(this) = Self::from_weak(&weak) else {
+                return glib::Propagation::Proceed;
+            };
+            this.persist_session();
+            if this.inner.quitting.get() {
+                return glib::Propagation::Proceed;
+            }
+            let dirty: Vec<Rc<Doc>> = this
+                .inner
+                .docs
+                .borrow()
+                .values()
+                .filter(|d| d.is_dirty())
+                .cloned()
+                .collect();
+            if dirty.is_empty() {
+                return glib::Propagation::Proceed;
+            }
+            let dialog = gtk::AlertDialog::builder()
+                .message("Save changes before closing?")
+                .detail(format!(
+                    "{} file{} with unsaved changes.",
+                    dirty.len(),
+                    if dirty.len() == 1 { " has" } else { "s have" }
+                ))
+                .modal(true)
+                .buttons(["Cancel", "Discard", "Save all"])
+                .cancel_button(0)
+                .default_button(2)
+                .build();
+            let weak2 = weak.clone();
+            dialog.choose(
+                Some(&this.inner.window),
+                gio::Cancellable::NONE,
+                move |res| {
+                    let Some(this) = Self::from_weak(&weak2) else {
+                        return;
+                    };
+                    match res {
+                        Ok(1) => {}
+                        Ok(2) => {
+                            let mut failed = false;
+                            for d in &dirty {
+                                if let Err(e) = d.save() {
+                                    this.show_error(&e);
+                                    failed = true;
+                                    break;
+                                }
+                            }
+                            if failed {
+                                return;
+                            }
+                        }
+                        _ => return,
+                    }
+                    this.inner.quitting.set(true);
+                    this.inner.window.close();
+                },
+            );
+            glib::Propagation::Stop
+        });
+
+        // Caret/scroll positions change without any tab event: write them out
+        // every few seconds (a no-op when nothing changed).
+        let weak = self.weak();
+        glib::timeout_add_seconds_local(SESSION_SAVE_SECS, move || match Self::from_weak(&weak) {
+            Some(this) => {
+                this.persist_session();
+                glib::ControlFlow::Continue
+            }
+            None => glib::ControlFlow::Break,
+        });
+    }
+
+    fn wire_keys(&self) {
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = self.weak();
+        keys.connect_key_pressed(move |_, key, _, mods| {
+            use gdk::Key;
+            let Some(this) = Self::from_weak(&weak) else {
+                return glib::Propagation::Proceed;
+            };
+            let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
+            let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
+            let inner = &this.inner;
+            match key {
+                Key::o | Key::O if ctrl => this.open_dialog(),
+                Key::s | Key::S if ctrl && shift => this.save_all(),
+                Key::s | Key::S if ctrl => this.save_active(),
+                Key::w | Key::W if ctrl => inner.tabs.request_close_active(),
+                Key::Tab if ctrl => inner.tabs.cycle(true),
+                Key::ISO_Left_Tab if ctrl => inner.tabs.cycle(false),
+                Key::Page_Down if ctrl => inner.tabs.cycle(true),
+                Key::Page_Up if ctrl => inner.tabs.cycle(false),
+                Key::g | Key::G if ctrl => this.goto_prompt(),
+                Key::f | Key::F if ctrl => {
+                    if this.active_doc().is_some() {
+                        this.point_find_bar_at_active();
+                        inner.find_bar.open(false);
+                    }
+                }
+                Key::h | Key::H if ctrl => {
+                    if this.active_doc().is_some() {
+                        this.point_find_bar_at_active();
+                        inner.find_bar.open(true);
+                    }
+                }
+                Key::Escape if inner.find_bar.is_open() => {
+                    inner.find_bar.close();
+                    if let Some(d) = this.active_doc() {
+                        d.focus();
+                    }
+                }
+                Key::F11 => inner
+                    .window
+                    .set_fullscreened(!inner.window.is_fullscreen()),
+                // The real end of a still-loading file isn't in the buffer
+                // yet: jump to it through the loader instead.
+                Key::End if ctrl => match this.active_doc() {
+                    Some(d) if d.is_loading() => d.goto(Jump::Fraction(1.0)),
+                    _ => return glib::Propagation::Proceed,
+                },
+                Key::plus | Key::equal | Key::KP_Add if ctrl => this.zoom(1, false),
+                Key::minus | Key::KP_Subtract if ctrl => this.zoom(-1, false),
+                Key::_0 | Key::KP_0 if ctrl => this.zoom(0, true),
+                _ => return glib::Propagation::Proceed,
+            }
+            glib::Propagation::Stop
+        });
+        self.inner.window.add_controller(keys);
+    }
+}
+
+/// `"1200"` / `"1200:5"` → that line; `"75%"` → three quarters of the way.
+fn parse_jump(text: &str) -> Option<Jump> {
+    let t = text.trim();
+    if let Some(p) = t.strip_suffix('%') {
+        let pct: f64 = p.trim().parse().ok()?;
+        return Some(Jump::Fraction((pct / 100.0).clamp(0.0, 1.0)));
+    }
+    let line: usize = t.split(':').next()?.trim().replace(',', "").parse().ok()?;
+    let line = line.saturating_sub(1);
+    Some(Jump::Line {
+        cursor: line,
+        top: line,
+    })
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| p.display().to_string())
+}
+
+/// 1234567 → "1,234,567".
+fn group(n: usize) -> String {
+    let s = n.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn status_label(expand: bool) -> gtk::Label {
+    gtk::Label::builder()
+        .halign(if expand {
+            gtk::Align::Start
+        } else {
+            gtk::Align::End
+        })
+        .hexpand(expand)
+        .css_classes(["al-textedit-status-label"])
+        .build()
+}
+
+fn empty_page() -> (gtk::Box, gtk::Button) {
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    page.set_valign(gtk::Align::Center);
+    page.set_halign(gtk::Align::Center);
+    page.append(
+        &gtk::Label::builder()
+            .label("No file open")
+            .css_classes(["al-empty-title"])
+            .build(),
+    );
+    page.append(
+        &gtk::Label::builder()
+            .label("Press Ctrl+O to open a file.")
+            .css_classes(["al-empty-hint"])
+            .build(),
+    );
+    let btn = gtk::Button::builder()
+        .label("Open file…")
+        .halign(gtk::Align::Center)
+        .build();
+    page.append(&btn);
+    (page, btn)
+}
+
+/// Make the generated GtkSourceView scheme (colours from the app palette)
+/// available and return it.
+fn load_scheme(cfg: &UiConfig) -> Option<sourceview5::StyleScheme> {
+    use aletheia_render_gtk::{scheme, ThemeKind};
+    let kind = ThemeKind::from_name(&cfg.theme_name);
+    let id = kind.as_str();
+    let mgr = sourceview5::StyleSchemeManager::default();
+    if let Some(dir) = scheme::schemes_dir().to_str() {
+        mgr.append_search_path(dir);
+    }
+    mgr.force_rescan();
+    let found = mgr.scheme(id);
+    if found.is_none() {
+        log::warn!("GtkSourceView scheme `{id}` not found; using the default colours");
+    }
+    found
+}
