@@ -56,6 +56,17 @@ struct Inner {
     target: RefCell<Option<Target>>,
     matches: RefCell<Vec<search::Match>>,
     active: Cell<usize>,
+    /// Scroll hooks of the current target's view: matches are only ever
+    /// tagged inside the visible area, and repainted as it moves.
+    scroll_hooks: RefCell<Vec<(gtk::Adjustment, glib::SignalHandlerId)>>,
+    /// Offset ranges currently carrying the match / active tags, so a
+    /// repaint clears only those instead of sweeping the whole buffer.
+    /// Big file that is still loading: Replace All is handed to the owner
+    /// (it rewrites the file on disk) instead of editing the buffer.
+    deferred: Cell<bool>,
+    deferred_handler: RefCell<Option<Rc<dyn Fn(String, SearchOptions, String)>>>,
+    painted: Cell<(i32, i32)>,
+    painted_active: Cell<(i32, i32)>,
     /// Set while we are opening/closing or applying a replace, so the
     /// focus-out handler doesn't re-enter and fight with itself.
     guard: Cell<bool>,
@@ -187,6 +198,11 @@ impl FindBar {
                 target: RefCell::new(None),
                 matches: RefCell::new(Vec::new()),
                 active: Cell::new(0),
+                scroll_hooks: RefCell::new(Vec::new()),
+                deferred: Cell::new(false),
+                deferred_handler: RefCell::new(None),
+                painted: Cell::new((0, 0)),
+                painted_active: Cell::new((0, 0)),
                 guard: Cell::new(false),
             }),
         };
@@ -222,9 +238,37 @@ impl FindBar {
             editable,
         });
         self.apply_editable(editable);
+        self.hook_scrolling(view);
         if self.is_open() {
             self.refresh();
         }
+    }
+
+    /// Repaint the visible matches whenever the target view scrolls or
+    /// re-lays-out. Weak reference: the hook lives on the view's adjustment.
+    fn hook_scrolling(&self, view: &gtk::TextView) {
+        for (adj, id) in self.inner.scroll_hooks.borrow_mut().drain(..) {
+            adj.disconnect(id);
+        }
+        let Some(adj) = view.vadjustment() else {
+            return;
+        };
+        let mut ids = Vec::new();
+        for changed in [false, true] {
+            let weak = Rc::downgrade(&self.inner);
+            let cb = move |_: &gtk::Adjustment| {
+                if let Some(inner) = weak.upgrade() {
+                    FindBar { inner }.paint_visible();
+                }
+            };
+            let id = if changed {
+                adj.connect_changed(cb)
+            } else {
+                adj.connect_value_changed(cb)
+            };
+            ids.push((adj.clone(), id));
+        }
+        self.inner.scroll_hooks.borrow_mut().extend(ids);
     }
 
     /// Change only whether Replace / Replace All are allowed for the current
@@ -236,6 +280,32 @@ impl FindBar {
             t.editable = editable;
         }
         self.apply_editable(editable);
+    }
+
+    /// `handler(query, options, replacement)` performs a whole-file Replace All
+    /// somewhere other than the buffer (see [`set_deferred_replace`]).
+    pub fn connect_deferred_replace(&self, f: impl Fn(String, SearchOptions, String) + 'static) {
+        *self.inner.deferred_handler.borrow_mut() = Some(Rc::new(f));
+    }
+
+    /// While `on`, Replace All stays enabled even though the buffer itself is
+    /// read-only, and is routed to the handler. Call after `set_target`.
+    pub fn set_deferred_replace(&self, on: bool) {
+        self.inner.deferred.set(on);
+        let editable = self
+            .inner
+            .target
+            .borrow()
+            .as_ref()
+            .map_or(false, |t| t.editable);
+        self.inner.replace_all_btn.set_sensitive(on || editable);
+        if on {
+            self.inner.replace_all_btn.set_tooltip_text(Some(
+                "Replace in the whole file on disk (Ctrl+Z undoes it)",
+            ));
+        } else if editable {
+            self.inner.replace_all_btn.set_tooltip_text(None);
+        }
     }
 
     fn apply_editable(&self, editable: bool) {
@@ -320,6 +390,8 @@ impl FindBar {
             t.buffer.remove_tag(&t.match_tag, &start, &end);
             t.buffer.remove_tag(&t.active_tag, &start, &end);
         }
+        self.inner.painted.set((0, 0));
+        self.inner.painted_active.set((0, 0));
     }
 
     fn refresh(&self) {
@@ -333,26 +405,29 @@ impl FindBar {
         // `slice`, not `text`: the rendered preview has child anchors
         // (tables, rules, images). `text` drops them, but `iter_at_offset`
         // counts each as one character, so matches after the first anchor
-        // would be highlighted a few characters off. `slice` keeps a U+FFFC
-        // placeholder per anchor so offsets line up with the buffer.
+        // would be a few characters off. `slice` keeps a U+FFFC placeholder
+        // per anchor so offsets line up with the buffer.
         let text = target
             .buffer
             .slice(
                 &target.buffer.start_iter(),
                 &target.buffer.end_iter(),
                 false,
-            )
-            .to_string();
-        match search::find_matches(&text, &query, &self.options()) {
+            );
+        let found = search::find_matches(text.as_str(), &query, &self.options());
+        drop(text);
+        match found {
             Ok(matches) => {
-                for (s, e) in &matches {
-                    let start = target.buffer.iter_at_offset(*s);
-                    let end = target.buffer.iter_at_offset(*e);
-                    target.buffer.apply_tag(&target.match_tag, &start, &end);
-                }
                 let empty = matches.is_empty();
+                // Start at the first match at/after the caret (wrapping), so
+                // the view doesn't jump to the top of the file for nothing.
+                let cursor = target.buffer.cursor_position();
+                let mut first = matches.partition_point(|m| m.0 < cursor);
+                if first >= matches.len() {
+                    first = 0;
+                }
                 self.inner.matches.replace(matches);
-                self.inner.active.set(0);
+                self.inner.active.set(first);
                 if empty {
                     self.inner.count_label.set_label(if query.is_empty() {
                         ""
@@ -360,13 +435,65 @@ impl FindBar {
                         "0 matches"
                     });
                 } else {
-                    self.focus_match(0);
+                    self.focus_match(first);
                 }
             }
             Err(_) => {
                 self.inner.matches.borrow_mut().clear();
                 self.inner.count_label.set_label("Invalid pattern");
             }
+        }
+    }
+
+    /// Tag the matches that are inside the visible area, plus the active one,
+    /// and nothing else. Called on every refresh / step / scroll, so tagging
+    /// cost depends on the screen, never on the size of the file or the
+    /// number of matches.
+    fn paint_visible(&self) {
+        let Some(t) = self.inner.target.borrow().clone() else {
+            return;
+        };
+        // Clear only what the previous paint tagged.
+        let (p0, p1) = self.inner.painted.replace((0, 0));
+        if p1 > p0 {
+            let (a, b) = (t.buffer.iter_at_offset(p0), t.buffer.iter_at_offset(p1));
+            t.buffer.remove_tag(&t.match_tag, &a, &b);
+        }
+        let (q0, q1) = self.inner.painted_active.replace((0, 0));
+        if q1 > q0 {
+            let (a, b) = (t.buffer.iter_at_offset(q0), t.buffer.iter_at_offset(q1));
+            t.buffer.remove_tag(&t.active_tag, &a, &b);
+        }
+        if !self.is_open() {
+            return;
+        }
+        let matches = self.inner.matches.borrow();
+        if matches.is_empty() {
+            return;
+        }
+        let rect = t.view.visible_rect();
+        if rect.height() > 1 {
+            let top = t.view.iter_at_location(rect.x(), rect.y());
+            let bottom = t.view.iter_at_location(rect.x(), rect.y() + rect.height());
+            let lo = top.map(|i| i.offset()).unwrap_or(0);
+            let hi = bottom.map(|i| i.offset()).unwrap_or(i32::MAX);
+            // `matches` is sorted: binary-search the first one on screen.
+            let first = matches.partition_point(|m| m.1 <= lo);
+            let (mut lo_p, mut hi_p) = (i32::MAX, 0);
+            for (s, e) in matches[first..].iter().take_while(|m| m.0 <= hi) {
+                let (a, b) = (t.buffer.iter_at_offset(*s), t.buffer.iter_at_offset(*e));
+                t.buffer.apply_tag(&t.match_tag, &a, &b);
+                lo_p = lo_p.min(*s);
+                hi_p = hi_p.max(*e);
+            }
+            if hi_p > lo_p {
+                self.inner.painted.set((lo_p, hi_p));
+            }
+        }
+        if let Some((s, e)) = matches.get(self.inner.active.get()) {
+            let (a, b) = (t.buffer.iter_at_offset(*s), t.buffer.iter_at_offset(*e));
+            t.buffer.apply_tag(&t.active_tag, &a, &b);
+            self.inner.painted_active.set((*s, *e));
         }
     }
 
@@ -377,21 +504,25 @@ impl FindBar {
         let Some(target) = self.inner.target.borrow().clone() else {
             return;
         };
-        let all_start = target.buffer.start_iter();
-        let all_end = target.buffer.end_iter();
-        target
-            .buffer
-            .remove_tag(&target.active_tag, &all_start, &all_end);
+        let _ = e;
         let mut start = target.buffer.iter_at_offset(s);
-        let end = target.buffer.iter_at_offset(e);
-        target.buffer.apply_tag(&target.active_tag, &start, &end);
-        target
-            .view
-            .scroll_to_iter(&mut start, 0.15, false, 0.0, 0.0);
+        // Only move the view when the match is not already on screen.
+        let loc = target.view.iter_location(&start);
+        let vis = target.view.visible_rect();
+        if vis.height() <= 1
+            || loc.y() < vis.y()
+            || loc.y() + loc.height() > vis.y() + vis.height()
+        {
+            target
+                .view
+                .scroll_to_iter(&mut start, 0.1, true, 0.5, 0.3);
+        }
+        self.paint_visible();
         let total = self.inner.matches.borrow().len();
+        let plus = if total >= search::MAX_MATCHES { "+" } else { "" };
         self.inner
             .count_label
-            .set_label(&format!("{} of {total}", index + 1));
+            .set_label(&format!("{} of {total}{plus}", index + 1));
     }
 
     fn navigate(&self, delta: isize) {
@@ -441,30 +572,69 @@ impl FindBar {
         }
     }
 
+    /// One pass, one edit: the new text for the span from the first to the
+    /// last match is built in memory and swapped in with a single
+    /// delete + insert (one undo step, one syntax re-highlight), instead of
+    /// one buffer edit per match.
     fn replace_all(&self) {
         let Some(target) = self.inner.target.borrow().clone() else {
             return;
         };
         if !target.editable {
+            let handler = self.inner.deferred_handler.borrow().clone();
+            let query = self.inner.find_entry.text().to_string();
+            if let (true, Some(h), false) =
+                (self.inner.deferred.get(), handler, query.is_empty())
+            {
+                self.inner.count_label.set_label("Replacing on disk…");
+                h(
+                    query,
+                    self.options(),
+                    self.inner.replace_entry.text().to_string(),
+                );
+            }
             return;
         }
         let matches = self.inner.matches.borrow().clone();
-        if matches.is_empty() {
+        let (Some(&(first, _)), Some(&(_, last))) = (matches.first(), matches.last()) else {
             return;
-        }
+        };
         let replacement = self.inner.replace_entry.text().to_string();
+        let mut start = target.buffer.iter_at_offset(first);
+        let mut end = target.buffer.iter_at_offset(last);
+        let region = target.buffer.slice(&start, &end, false);
+        let region = region.as_str();
+
+        let mut out = String::with_capacity(region.len());
+        let (mut byte, mut chr) = (0usize, first);
+        let advance = |from: usize, n: i32| -> usize {
+            from + region[from..]
+                .chars()
+                .take(n.max(0) as usize)
+                .map(char::len_utf8)
+                .sum::<usize>()
+        };
+        for (s, e) in &matches {
+            let seg_start = byte;
+            byte = advance(byte, *s - chr);
+            out.push_str(&region[seg_start..byte]);
+            byte = advance(byte, *e - *s);
+            chr = *e;
+            out.push_str(&replacement);
+        }
+
         self.inner.guard.set(true);
         target.buffer.begin_user_action();
-        // Right to left so earlier offsets stay valid as we edit.
-        for (s, e) in matches.iter().rev() {
-            let mut start = target.buffer.iter_at_offset(*s);
-            let mut end = target.buffer.iter_at_offset(*e);
-            target.buffer.delete(&mut start, &mut end);
-            target.buffer.insert(&mut start, &replacement);
-        }
+        target.buffer.delete(&mut start, &mut end);
+        target.buffer.insert(&mut start, &out);
         target.buffer.end_user_action();
         self.inner.guard.set(false);
         self.refresh();
+        if self.inner.matches.borrow().is_empty() {
+            self.inner
+                .count_label
+                .set_label(&format!("Replaced {}", matches.len()));
+        }
     }
 
     fn wire(&self) {

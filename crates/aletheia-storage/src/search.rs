@@ -1,276 +1,198 @@
-//! Pure text-matching engine behind every "find in this note" / "find in
-//! this file" bar in the app (the note editor's in-note find, and the
-//! text editor window's find bar — see `widgets::find_bar`
-//! for the shared GTK widget and `editor::mod` / `mdfile` for the two
-//! places it is wired up).
+//! Full-text search over notes using SQLite's FTS5 index.
 //!
-//! Deliberately has **no GTK dependency**: it works on plain `&str` and
-//! returns *character* offsets (matching `gtk::TextIter::offset()`, which
-//! counts chars, not bytes), so callers can map a [`Match`] straight onto
-//! `TextBuffer::iter_at_offset` without any byte/char bookkeeping of their
-//! own.
+//! The editor's in-document find/replace engine lives in `aletheia-ui`;
+//! this module is the separate, database-backed search used by the note list.
+//! `notes_fts` is an external-content FTS5 table maintained by triggers on
+//! `notes` (see `migrations/0003_fts_external_content.sql`).
 
-/// Toggle state for a find bar. The four toggles compose as follows:
-///
-/// - Nothing on: a plain, case-*insensitive* substring search. This is
-///   already enough to find `hello` inside a wall of punctuation like
-///   `` fr4634rHello8`1845*``2`./'' `` — a substring match doesn't care
-///   what surrounds it.
-/// - `case_sensitive`: the above, but requiring exact case.
-/// - `whole_word`: the match must not be touching a word character
-///   (letter/digit/`_`) on either side.
-/// - `regex`: the query is a regular expression instead of literal text.
-/// - `any`: an explicit "just find it, ignore the other toggles" mode —
-///   forces a bare literal substring search regardless of what
-///   `whole_word`/`regex` are set to. This is what makes "search for
-///   `hello` no matter what regex-looking junk surrounds it" a one-click
-///   guarantee rather than something the person has to remember to turn
-///   the other toggles off for.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SearchOptions {
-    pub case_sensitive: bool,
-    pub whole_word: bool,
-    pub regex: bool,
-    pub any: bool,
+use crate::error::StorageResult;
+use aletheia_core::NoteId;
+use rusqlite::{params, Connection};
+
+/// One note returned by a full-text search.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchHit {
+    /// Identifier of the matching note.
+    pub note_id: NoteId,
+    /// Note title, available without a second lookup.
+    pub title: String,
+    /// A short plain-text excerpt from the matching title or body.
+    pub snippet: String,
 }
 
-/// A match as `(start, end)` **character** offsets into the searched text.
-pub type Match = (i32, i32);
-
-/// Hard cap on stored matches (8 bytes each). Past this the find bar shows
-/// "N+" instead of growing without bound on a query like `e` in a huge file.
-pub const MAX_MATCHES: usize = 2_000_000;
-
-/// Find every non-overlapping occurrence of `query` in `text` under
-/// `opts`. Returns `Err(message)` only when `regex` is on and the pattern
-/// fails to compile (so the caller can show "Invalid pattern" instead of
-/// silently finding nothing).
+/// Search note titles and bodies using FTS5, with prefix matching on each
+/// whitespace-delimited query term.
 ///
-/// Everything goes through the `regex` crate (the engine ripgrep itself is
-/// built on: SIMD literal prefilters, no backtracking blow-ups). Literal
-/// queries are escaped into a pattern; whole-word is checked on the match's
-/// two neighbouring characters only. Character offsets are produced
-/// incrementally while scanning, so no per-byte or per-char side table is
-/// ever allocated (the old implementation copied the text into a
-/// `Vec<char>`, 4 bytes per character).
-pub fn find_matches(text: &str, query: &str, opts: &SearchOptions) -> Result<Vec<Match>, String> {
-    if query.is_empty() {
+/// User input is converted into quoted FTS5 phrases and passed as a bound SQL
+/// parameter. This prevents FTS operators and quotes in the input from
+/// changing the query structure. Terms are ANDed, so every term must match.
+/// Empty or punctuation-only queries return no results.
+pub(crate) fn query(
+    conn: &Connection,
+    user_query: &str,
+    limit: usize,
+) -> StorageResult<Vec<SearchHit>> {
+    if limit == 0 {
         return Ok(Vec::new());
     }
-    let matcher = Matcher::new(query, opts)?;
-    let mut out: Vec<Match> = Vec::new();
-    // `(byte, char)` position of the end of the previous match: the next
-    // match's char offset is that plus the chars in between.
-    let (mut last_byte, mut last_char) = (0usize, 0i32);
-    matcher.each(text, |s, e| {
-        let cs = last_char + text[last_byte..s].chars().count() as i32;
-        let ce = cs + text[s..e].chars().count() as i32;
-        out.push((cs, ce));
-        last_byte = e;
-        last_char = ce;
-        out.len() < MAX_MATCHES
-    });
-    Ok(out)
-}
 
-/// A compiled query. `Send + Sync`, so a worker thread can run it over a
-/// huge file block by block (see `texteditor::doc` Replace All on disk).
-pub struct Matcher {
-    re: regex::Regex,
-    whole_word: bool,
-}
+    let Some(match_query) = make_match_query(user_query) else {
+        return Ok(Vec::new());
+    };
 
-impl Matcher {
-    pub fn new(query: &str, opts: &SearchOptions) -> Result<Self, String> {
-        let regex_mode = opts.regex && !opts.any;
-        let pattern = if regex_mode {
-            query.to_string()
-        } else {
-            regex::escape(query)
-        };
-        let re = regex::RegexBuilder::new(&pattern)
-            .case_insensitive(!opts.case_sensitive)
-            .build()
-            .map_err(|e| e.to_string())?;
-        Ok(Self {
-            re,
-            whole_word: opts.whole_word && !opts.any && !regex_mode,
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let mut stmt = conn.prepare(
+        "SELECT notes.id,
+                notes.title,
+                snippet(notes_fts, -1, '', '', ' … ', 24) AS snippet
+         FROM notes_fts
+         JOIN notes ON notes.rowid = notes_fts.rowid
+         WHERE notes_fts MATCH ?1
+         ORDER BY bm25(notes_fts, 8.0, 1.0) ASC, notes.updated_at DESC
+         LIMIT ?2",
+    )?;
+
+    let rows = stmt.query_map(params![match_query, limit], |row| {
+        let raw_id: String = row.get(0)?;
+        let note_id = raw_id.parse::<NoteId>().map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                0,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        })?;
+
+        Ok(SearchHit {
+            note_id,
+            title: row.get(1)?,
+            snippet: row.get(2)?,
         })
-    }
+    })?;
 
-    /// Calls `f(start_byte, end_byte)` for every non-overlapping match, in
-    /// order, until `f` returns `false`.
-    pub fn each(&self, text: &str, mut f: impl FnMut(usize, usize) -> bool) {
-        let mut pos = 0usize;
-        while pos <= text.len() {
-            let Some(m) = self.re.find_at(text, pos) else {
-                break;
-            };
-            let (s, e) = (m.start(), m.end());
-            if s == e {
-                // Zero-width (e.g. `a*`): nothing useful; step one char.
-                if e >= text.len() {
-                    break;
-                }
-                pos = next_char_boundary(text, e);
-                continue;
-            }
-            if self.whole_word {
-                let before_ok = text[..s].chars().next_back().map_or(true, |c| !is_word_char(c));
-                let after_ok = text[e..].chars().next().map_or(true, |c| !is_word_char(c));
-                if !(before_ok && after_ok) {
-                    pos = next_char_boundary(text, s);
-                    continue;
-                }
-            }
-            if !f(s, e) {
-                break;
-            }
-            pos = e;
-        }
-    }
-
-    /// `text` with every match replaced by `replacement` (literal), plus the
-    /// number of replacements; `None` when nothing matched (so callers can
-    /// write the original bytes without allocating).
-    pub fn replace_all(&self, text: &str, replacement: &str) -> Option<(String, usize)> {
-        let mut out = String::new();
-        let (mut last, mut n) = (0usize, 0usize);
-        self.each(text, |s, e| {
-            if n == 0 {
-                out.reserve(text.len());
-            }
-            out.push_str(&text[last..s]);
-            out.push_str(replacement);
-            last = e;
-            n += 1;
-            true
-        });
-        if n == 0 {
-            return None;
-        }
-        out.push_str(&text[last..]);
-        Some((out, n))
-    }
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
-fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
+/// Convert ordinary user text into a safe FTS5 MATCH expression.
+///
+/// Quoting each term prevents inputs such as `OR`, `NEAR(...)`, or embedded
+/// quotes from being interpreted as FTS syntax. Doubling embedded quotes is
+/// the escaping mechanism defined by FTS5. Appending `*` outside the closing
+/// quote enables prefix matching (`"hel"*` matches `hello`).
+fn make_match_query(user_query: &str) -> Option<String> {
+    let terms: Vec<String> = user_query
+        .split_whitespace()
+        .filter(|term| term.chars().any(char::is_alphanumeric))
+        .map(|term| format!("\"{}\"*", term.replace('"', "\"\"")))
+        .collect();
 
-/// Byte index of the char boundary after `i` (or `text.len()`).
-fn next_char_boundary(text: &str, i: usize) -> usize {
-    match text[i..].chars().next() {
-        Some(c) => i + c.len_utf8(),
-        None => text.len() + 1,
+    if terms.is_empty() {
+        None
+    } else {
+        Some(terms.join(" AND "))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Store;
+    use aletheia_core::Note;
 
-    #[test]
-    fn plain_substring_ignores_surrounding_punctuation() {
-        let text = "/`~..*';][]\\.,fr4634rHello8`1845*``2`./'';;.';][]";
-        let opts = SearchOptions::default();
-        let matches = find_matches(text, "hello", &opts).unwrap();
-        assert_eq!(matches.len(), 1);
-        let (s, e) = matches[0];
-        let found: String = text
-            .chars()
-            .skip(s as usize)
-            .take((e - s) as usize)
-            .collect();
-        assert_eq!(found.to_lowercase(), "hello");
+    fn save_note(store: &Store, title: &str, body: &str) -> Note {
+        let mut note = Note::new(title, None);
+        note.set_body(body);
+        store.save_note(&note).unwrap();
+        note
     }
 
     #[test]
-    fn any_mode_overrides_whole_word_and_regex() {
-        let text = "xHelloy";
-        let opts = SearchOptions {
-            whole_word: true,
-            regex: true,
-            any: true,
-            ..Default::default()
-        };
-        // Whole-word would reject this (letters on both sides) and regex
-        // would try to compile "hello" as a pattern (which would also
-        // match, but for the wrong reason) — `any` should just do a
-        // literal substring search.
-        let matches = find_matches(text, "hello", &opts).unwrap();
-        assert_eq!(matches.len(), 1);
+    fn makes_prefix_terms_and_ands_them() {
+        assert_eq!(
+            make_match_query("hel wor"),
+            Some("\"hel\"* AND \"wor\"*".to_string())
+        );
     }
 
     #[test]
-    fn whole_word_rejects_partial_matches() {
-        let text = "shelloworld hello";
-        let opts = SearchOptions {
-            whole_word: true,
-            ..Default::default()
-        };
-        let matches = find_matches(text, "hello", &opts).unwrap();
-        assert_eq!(matches.len(), 1);
+    fn ignores_empty_and_punctuation_only_queries() {
+        assert_eq!(make_match_query("  \t\n "), None);
+        assert_eq!(make_match_query("... !!! ---"), None);
     }
 
     #[test]
-    fn case_sensitive_toggle() {
-        let text = "Hello hello";
-        let opts = SearchOptions {
-            case_sensitive: true,
-            ..Default::default()
-        };
-        let matches = find_matches(text, "hello", &opts).unwrap();
-        assert_eq!(matches.len(), 1);
+    fn safely_quotes_fts_operators_and_embedded_quotes() {
+        assert_eq!(
+            make_match_query("OR \"hello\""),
+            Some("\"OR\"* AND \"\"\"hello\"\"\"*".to_string())
+        );
     }
 
     #[test]
-    fn regex_mode() {
-        let text = "foo123 bar456";
-        let opts = SearchOptions {
-            regex: true,
-            ..Default::default()
-        };
-        let matches = find_matches(text, r"\d+", &opts).unwrap();
-        assert_eq!(matches.len(), 2);
+    fn searches_titles_and_bodies_with_prefix_matching() {
+        let store = Store::open_in_memory().unwrap();
+        let title_match = save_note(&store, "Helium research", "periodic table");
+        let body_match = save_note(&store, "Chemistry", "A helpful overview of helium.");
+        let no_match = save_note(&store, "History", "The Roman republic.");
+
+        let hits = store.search("hel", 20).unwrap();
+        let ids: Vec<NoteId> = hits.iter().map(|hit| hit.note_id).collect();
+
+        assert_eq!(hits.len(), 2);
+        assert!(ids.contains(&title_match.id));
+        assert!(ids.contains(&body_match.id));
+        assert!(!ids.contains(&no_match.id));
+        assert!(hits.iter().all(|hit| !hit.snippet.is_empty()));
     }
 
     #[test]
-    fn char_offsets_are_chars_not_bytes() {
-        // Multi-byte chars before and between matches.
-        let text = "héllo → héllo";
-        let m = find_matches(text, "héllo", &SearchOptions::default()).unwrap();
-        assert_eq!(m, vec![(0, 5), (8, 13)]);
+    fn every_query_term_must_match_but_terms_can_match_different_columns() {
+        let store = Store::open_in_memory().unwrap();
+        let matching = save_note(&store, "Project Apollo", "mission planning");
+        let partial = save_note(&store, "Project Artemis", "lunar mission planning");
+
+        let hits = store.search("apollo plan", 20).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].note_id, matching.id);
+        assert_ne!(hits[0].note_id, partial.id);
     }
 
     #[test]
-    fn whole_word_retries_after_a_rejected_match() {
-        let m = find_matches(
-            "aaa a",
-            "a",
-            &SearchOptions {
-                whole_word: true,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        assert_eq!(m, vec![(4, 5)]);
+    fn treats_user_supplied_fts_operators_as_literal_terms() {
+        let store = Store::open_in_memory().unwrap();
+        let literal = save_note(&store, "OR operator", "A note about query syntax.");
+        let unrelated = save_note(&store, "Other note", "Nothing relevant here.");
+
+        let hits = store.search("OR", 20).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].note_id, literal.id);
+        assert_ne!(hits[0].note_id, unrelated.id);
     }
 
     #[test]
-    fn matcher_replace_all_is_literal_and_counts() {
-        let m = Matcher::new("a.b", &SearchOptions::default()).unwrap();
-        let (out, n) = m.replace_all("a.b axb a.B", "$1").unwrap();
-        assert_eq!((out.as_str(), n), ("$1 axb $1", 2));
-        assert!(m.replace_all("nothing", "x").is_none());
+    fn respects_limit_and_zero_limit() {
+        let store = Store::open_in_memory().unwrap();
+        save_note(&store, "Alpha one", "shared keyword");
+        save_note(&store, "Alpha two", "shared keyword");
+        save_note(&store, "Alpha three", "shared keyword");
+
+        assert_eq!(store.search("shared", 2).unwrap().len(), 2);
+        assert!(store.search("shared", 0).unwrap().is_empty());
     }
 
     #[test]
-    fn invalid_regex_reports_error() {
-        let opts = SearchOptions {
-            regex: true,
-            ..Default::default()
-        };
-        assert!(find_matches("abc", "(", &opts).is_err());
+    fn fts_triggers_track_note_updates_and_deletes() {
+        let store = Store::open_in_memory().unwrap();
+        let mut note = save_note(&store, "Before update", "old searchable phrase");
+
+        assert_eq!(store.search("old", 10).unwrap().len(), 1);
+        note.title = "After update".to_string();
+        note.set_body("new searchable phrase");
+        store.save_note(&note).unwrap();
+
+        assert!(store.search("old", 10).unwrap().is_empty());
+        assert_eq!(store.search("new", 10).unwrap()[0].note_id, note.id);
+
+        store.delete_note(note.id).unwrap();
+        assert!(store.search("new", 10).unwrap().is_empty());
     }
 }

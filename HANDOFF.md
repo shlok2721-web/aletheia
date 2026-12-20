@@ -38,6 +38,21 @@ Source-only; first step is still `cargo build --workspace`.
   disk is rewritten at the next start (`style::apply_editor_theme`).
 - `mdfile.rs` is now unused (kept, documented as superseded).
 
+## Find/replace performance + big-file Replace All (NOT compiled)
+
+- `search.rs`: regex-crate engine (`Matcher`), incremental char offsets, 2M match cap.
+- `find_bar.rs`: only matches inside the visible area (+ the active one) are tagged,
+  repainted on scroll (`hook_scrolling` / `paint_visible`); the view only scrolls
+  if the match is off-screen; Replace All = one buffer edit (single undo step).
+- `bigfile::SMALL_FILE_BYTES` is 64 MiB; only larger files use the chunked loader.
+- Replace All while a big file is still loading (`FindBar::set_deferred_replace`):
+  `Doc::replace_all_on_disk` streams the file through `Matcher` on a worker thread
+  (8 MiB blocks cut after a newline) into `.name.aletheia-replace`, renames the
+  original to `.name.aletheia-undo`, the new file into place, then `reload()`s.
+  Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y swap the two files (`disk_swap`) while the buffer's
+  own undo history is empty. The backup is deleted on save, tab close and quit.
+- Only the current tab is ever touched; other tabs stay unloaded.
+
 ## Text editor mode: `aletheia --text-editor [files…]` (NOT compiled)
 
 Source-only. First step is still `cargo build --workspace` (Cargo.lock needs

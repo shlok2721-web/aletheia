@@ -19,7 +19,7 @@
 use std::io::{self, BufRead, Read};
 
 /// Files up to this size are simply read in one go.
-pub const SMALL_FILE_BYTES: u64 = 1024 * 1024;
+pub const SMALL_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// Size of the first, synchronously loaded piece.
 pub const FIRST_CHUNK_BYTES: usize = 160 * 1024;
 /// Target size of every later chunk (they end at the next newline).
@@ -225,6 +225,11 @@ pub fn pick_next(states: &[ChunkState], lo: usize, hi: usize, ready: usize) -> O
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn small_file_threshold_matches_the_documented_64_mib_limit() {
+        assert_eq!(SMALL_FILE_BYTES, 64 * 1024 * 1024);
+    }
 
     fn sample(lines: usize) -> Vec<u8> {
         let mut v = Vec::new();
