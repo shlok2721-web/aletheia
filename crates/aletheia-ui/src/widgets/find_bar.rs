@@ -301,9 +301,14 @@ impl FindBar {
             self.inner.count_label.set_label("");
             return;
         };
+        // `slice`, not `text`: the rendered preview has child anchors
+        // (tables, rules, images). `text` drops them, but `iter_at_offset`
+        // counts each as one character, so matches after the first anchor
+        // would be highlighted a few characters off. `slice` keeps a U+FFFC
+        // placeholder per anchor so offsets line up with the buffer.
         let text = target
             .buffer
-            .text(
+            .slice(
                 &target.buffer.start_iter(),
                 &target.buffer.end_iter(),
                 false,
