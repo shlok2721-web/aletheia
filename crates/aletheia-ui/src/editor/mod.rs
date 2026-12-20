@@ -34,7 +34,6 @@ use gtk::{
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use tabs::{TabBar, TabSource};
 
 /// How long to wait after the last keystroke before persisting to
 /// `aletheia-storage` and re-indexing for search.
