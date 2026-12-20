@@ -121,9 +121,11 @@ pub fn generate_scheme_xml(theme: &Theme, id: &str, display_name: &str) -> Strin
   <style name="markup:raw-inline"    foreground="{inline_code_fg}" background="{inline_code_bg}"/>
   <style name="markup:raw-block"     foreground="{code_fg}" background="{code_bg}"/>
 
-  <!-- The ids GtkSourceView's own language files (markdown, plain code, ...)
-       actually map to; this is what colours the *unrendered* text of the
-       text editor (`--text-editor`). -->
+  <!-- The ids GtkSourceView's own language files (markdown, plain code, etc.)
+       actually map to; this is what colours the unrendered text of the
+       text editor. NOTE: never put two hyphens in a row inside an XML
+       comment - that is a parser error and GtkSourceView then drops the
+       whole scheme file. -->
   <style name="def:heading"          foreground="{heading1}" bold="true"/>
   <style name="def:emphasis"         foreground="{italic_fg}" italic="true"/>
   <style name="def:strong-emphasis"  foreground="{bold_fg}" bold="true"/>
@@ -240,6 +242,22 @@ mod tests {
                 line.trim_end().ends_with("/>"),
                 "unclosed style tag: {line:?}"
             );
+        }
+    }
+
+    /// `--` inside an XML comment is a hard parser error ("Double hyphen
+    /// within comment"); GtkSourceView then refuses the entire scheme.
+    #[test]
+    fn xml_comments_never_contain_double_hyphens() {
+        for kind in [Theme::dark(), Theme::obsidian_warm()] {
+            let xml = generate_scheme_xml(&kind, "t", "T");
+            let mut rest = xml.as_str();
+            while let Some(i) = rest.find("<!--") {
+                let after = &rest[i + 4..];
+                let j = after.find("-->").expect("unterminated comment");
+                assert!(!after[..j].contains("--"), "double hyphen in comment: {}", &after[..j]);
+                rest = &after[j + 3..];
+            }
         }
     }
 

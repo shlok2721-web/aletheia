@@ -3,7 +3,7 @@
 //! [`GROUPS`] is the single, human-readable list of every shortcut the app
 //! responds to. Accelerators registered with `set_accels_for_action`
 //! (`actions.rs`, `app_window.rs`) and the key handlers in `editor/mod.rs` /
-//! `mdfile.rs` are the real source of behaviour; when one of those changes,
+//! `texteditor/mod.rs` are the real source of behaviour; when one of those changes,
 //! update the matching row here so the page never lies.
 //!
 //! Key notation: one string per alternative combination, keys separated by
@@ -99,11 +99,17 @@ pub const GROUPS: &[Group] = &[
         ],
     },
     Group {
-        title: "Markdown file viewer",
+        title: "Opened files (text editor window)",
         items: &[
-            s("Switch between view and edit", &["Ctrl E"]),
-            s("Save file", &["Ctrl S"]),
-            s("Leave edit mode / fullscreen", &["Esc"]),
+            s("Open file", &["Ctrl O"]),
+            s("Save file / save all", &["Ctrl S", "Ctrl Shift S"]),
+            s("Close tab", &["Ctrl W"]),
+            s("Next / previous tab", &["Ctrl Tab", "Ctrl Shift Tab"]),
+            s("Markdown: rendered view / source editor", &["Ctrl E"]),
+            s("Markdown: back to rendered view", &["Esc"]),
+            s("Go to line or percentage", &["Ctrl G"]),
+            s("Find / find and replace", &["Ctrl F", "Ctrl H"]),
+            s("Replace current / replace all (in the replace field)", &["Enter", "Ctrl Enter"]),
             s("Toggle fullscreen", &["F11"]),
         ],
     },

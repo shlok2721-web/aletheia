@@ -1,3 +1,10 @@
+//! **Superseded.** `aletheia-app` no longer calls this module: opening a
+//! `.md` file (file manager, `xdg-open`, `aletheia notes.md`) now goes to the
+//! text-editor window (`crate::texteditor`), which shows Markdown rendered
+//! (same `MarkdownBuffer`) and switches to a *coloured* GtkSourceView source
+//! editor with Ctrl+E, with tabs, big-file loading and a working replace bar.
+//! This file is kept only for reference / as a fallback and can be deleted.
+//!
 //! Stand-alone Markdown file viewer, used when a `.md` file is opened from
 //! the file manager / `xdg-open` (see `aletheia-app`'s `connect_open`).
 //!

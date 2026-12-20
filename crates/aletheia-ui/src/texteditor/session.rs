@@ -16,6 +16,10 @@ pub struct TabState {
     /// 0-based first visible line.
     #[serde(default)]
     pub top_line: usize,
+    /// Markdown tabs only: the tab was left in the source editor instead of
+    /// the rendered view.
+    #[serde(default)]
+    pub edit: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -87,6 +91,11 @@ impl Session {
         }
     }
 
+    /// Was this (Markdown) tab left in the source editor?
+    pub fn edit_of(&self, path: &std::path::Path) -> bool {
+        self.tabs.iter().any(|t| t.path == path && t.edit)
+    }
+
     pub fn position_of(&self, path: &std::path::Path) -> (usize, usize) {
         self.tabs
             .iter()
@@ -107,6 +116,7 @@ mod tests {
                 path: "/tmp/a.txt".into(),
                 cursor_line: 4,
                 top_line: 2,
+                ..Default::default()
             }],
             active: Some(0),
             ..Default::default()

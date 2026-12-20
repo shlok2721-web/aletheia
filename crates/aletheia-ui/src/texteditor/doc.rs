@@ -15,9 +15,18 @@
 //!
 //! Syntax colours come from the generated GtkSourceView scheme
 //! (`aletheia_render_gtk::scheme`), i.e. the same palette as the rendered view.
+//!
+//! **Markdown files** (`.md`, `.markdown`, …) additionally own a rendered
+//! preview ([`Preview`], a `MarkdownBuffer`): the document's `widget` is a
+//! small stack with an `edit` page (the coloured source view) and a `view`
+//! page (the rendered Markdown). They open rendered, `Ctrl+E` flips between
+//! the two, and the preview is re-rendered from the buffer whenever it is
+//! shown after an edit. While a big file is still loading only the (read-only)
+//! source is shown; the preview takes over once loading has finished.
 
 use super::bigfile::{self, Chunk, ChunkIndex, ChunkState};
 use crate::widgets::add_search_tags;
+use aletheia_render_gtk::MarkdownBuffer;
 use gtk::prelude::*;
 use sourceview5::prelude::*;
 use std::borrow::Cow;
@@ -43,6 +52,10 @@ pub enum DocEvent {
     Cursor,
     Progress,
     Finished,
+    /// Rendered view <-> source switched (the find bar must re-target).
+    Mode,
+    /// A background Markdown render finished (find results can be refreshed).
+    Rendered,
 }
 
 pub type DocHook = Rc<dyn Fn(&Path, DocEvent)>;
@@ -91,13 +104,111 @@ enum Step {
     Gone,
 }
 
+/// The rendered side of a Markdown document.
+pub struct Preview {
+    pub md: Rc<MarkdownBuffer>,
+    pub view: gtk::TextView,
+    pub scroller: gtk::ScrolledWindow,
+    pub match_tag: gtk::TextTag,
+    pub active_tag: gtk::TextTag,
+}
+
+/// `true` for file names that get the rendered Markdown view.
+pub fn is_markdown_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| {
+            matches!(
+                e.to_ascii_lowercase().as_str(),
+                "md" | "markdown" | "mdown" | "mkd" | "mkdn" | "mdwn"
+            )
+        })
+        .unwrap_or(false)
+}
+
+impl Preview {
+    fn new(path: &Path, hook: DocHook) -> Self {
+        let md = Rc::new(MarkdownBuffer::new(crate::style::current_theme()));
+        let (match_tag, active_tag) = add_search_tags(md.buffer(), "al-te-md-find");
+        let view = gtk::TextView::builder()
+            .buffer(md.buffer())
+            .editable(false)
+            .cursor_visible(false)
+            .wrap_mode(gtk::WrapMode::WordChar)
+            .top_margin(24)
+            .bottom_margin(40)
+            .left_margin(32)
+            .right_margin(32)
+            .pixels_below_lines(4)
+            .css_classes(["al-editor-textview", "al-editor-preview"])
+            .build();
+        md.set_view(&view);
+        let scroller = gtk::ScrolledWindow::builder()
+            .child(&view)
+            .hexpand(true)
+            .vexpand(true)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vscrollbar_policy(gtk::PolicyType::Always)
+            .overlay_scrolling(false)
+            .css_classes(["al-textedit-scroller"])
+            .build();
+
+        {
+            let (hook, path) = (hook, path.to_path_buf());
+            md.connect_render_complete(move || hook(&path, DocEvent::Rendered));
+        }
+
+        // Links in the rendered view open in the default handler. Weak
+        // references only: the controller lives on the view itself.
+        let click = gtk::GestureClick::new();
+        {
+            let (weak_view, weak_md) = (view.downgrade(), Rc::downgrade(&md));
+            click.connect_released(move |_, _, x, y| {
+                let (Some(view), Some(md)) = (weak_view.upgrade(), weak_md.upgrade()) else {
+                    return;
+                };
+                let (bx, by) =
+                    view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+                if let Some(iter) = view.iter_at_location(bx, by) {
+                    if let Some(href) = md.href_at_iter(&iter) {
+                        let _ = gio::AppInfo::launch_default_for_uri(
+                            &href,
+                            gio::AppLaunchContext::NONE,
+                        );
+                    }
+                }
+            });
+        }
+        view.add_controller(click);
+
+        Self {
+            md,
+            view,
+            scroller,
+            match_tag,
+            active_tag,
+        }
+    }
+}
+
 pub struct Doc {
     pub path: PathBuf,
     pub buffer: sourceview5::Buffer,
     pub view: sourceview5::View,
     pub scroller: gtk::ScrolledWindow,
+    /// What goes into the window's stack: the `edit` page (`scroller`) and,
+    /// for Markdown, the `view` page (the rendered preview).
+    pub widget: gtk::Stack,
     pub match_tag: gtk::TextTag,
     pub active_tag: gtk::TextTag,
+    preview: Option<Preview>,
+    /// The user wants the rendered view (Markdown only).
+    want_view: Cell<bool>,
+    /// The rendered view is what is actually showing right now.
+    viewing: Cell<bool>,
+    /// The buffer changed since the preview was last rendered.
+    preview_stale: Rc<Cell<bool>>,
+    preview_rendered: Cell<bool>,
     hook: DocHook,
     suppress: Rc<Cell<bool>>,
     dirty: Rc<Cell<bool>>,
@@ -163,16 +274,27 @@ impl Doc {
         let (match_tag, active_tag) =
             add_search_tags(buffer.upcast_ref::<gtk::TextBuffer>(), "al-te-find");
 
+        let widget = gtk::Stack::builder().hexpand(true).vexpand(true).build();
+        widget.add_named(&scroller, Some("edit"));
+        let preview = is_markdown_path(path).then(|| Preview::new(path, hook.clone()));
+        if let Some(p) = &preview {
+            widget.add_named(&p.scroller, Some("view"));
+        }
+        widget.set_visible_child_name("edit");
+
         let suppress = Rc::new(Cell::new(false));
         let dirty = Rc::new(Cell::new(false));
+        let preview_stale = Rc::new(Cell::new(true));
         {
-            let (suppress, dirty, hook, path) = (
+            let (suppress, dirty, hook, path, stale) = (
                 suppress.clone(),
                 dirty.clone(),
                 hook.clone(),
                 path.to_path_buf(),
+                preview_stale.clone(),
             );
             buffer.connect_changed(move |_| {
+                stale.set(true);
                 if suppress.get() {
                     return;
                 }
@@ -191,8 +313,14 @@ impl Doc {
             buffer,
             view,
             scroller,
+            widget,
             match_tag,
             active_tag,
+            want_view: Cell::new(preview.is_some()),
+            preview,
+            viewing: Cell::new(false),
+            preview_stale,
+            preview_rendered: Cell::new(false),
             hook,
             suppress,
             dirty,
@@ -226,6 +354,9 @@ impl Doc {
     }
 
     pub fn language_name(&self) -> String {
+        if self.viewing.get() {
+            return "Markdown · rendered".to_string();
+        }
         self.buffer
             .language()
             .map(|l| l.name().to_string())
@@ -285,11 +416,115 @@ impl Doc {
             let pct = (self.progress.get() * 100.0).floor() as u32;
             return Some(format!("Loading {pct}% · read-only until loaded"));
         }
+        if self.preview.is_some() {
+            return Some(if self.viewing.get() {
+                "Viewing · Ctrl+E to edit".to_string()
+            } else {
+                "Editing · Ctrl+E (or Esc) for the rendered view".to_string()
+            });
+        }
         None
     }
 
     pub fn focus(&self) {
-        self.view.grab_focus();
+        match (&self.preview, self.viewing.get()) {
+            (Some(p), true) => {
+                p.view.grab_focus();
+            }
+            _ => {
+                self.view.grab_focus();
+            }
+        }
+    }
+
+    // --- markdown: rendered view <-> source ---------------------------------
+
+    pub fn is_markdown(&self) -> bool {
+        self.preview.is_some()
+    }
+
+    /// The rendered view is showing (as opposed to the source).
+    pub fn is_viewing(&self) -> bool {
+        self.viewing.get()
+    }
+
+    /// The user's choice (kept even while a big file is still loading).
+    pub fn wants_view(&self) -> bool {
+        self.want_view.get()
+    }
+
+    pub fn preview(&self) -> Option<&Preview> {
+        self.preview.as_ref()
+    }
+
+    /// Choose the rendered view (`true`) or the source (`false`). Takes
+    /// effect at once, or as soon as loading has finished.
+    pub fn set_view_wanted(&self, want_view: bool) {
+        if self.preview.is_none() {
+            return;
+        }
+        self.want_view.set(want_view);
+        self.apply_mode();
+    }
+
+    pub fn toggle_mode(&self) {
+        self.set_view_wanted(!self.want_view.get());
+    }
+
+    /// Scroll the rendered view to its very top / bottom (Home / End).
+    pub fn jump_to_edge(&self, to_end: bool) {
+        if let Some(p) = &self.preview {
+            let adj = p.scroller.vadjustment();
+            if to_end {
+                adj.set_value(adj.upper() - adj.page_size());
+            } else {
+                adj.set_value(adj.lower());
+            }
+        }
+    }
+
+    /// Where the source is scrolled to, as a fraction of the document.
+    fn top_fraction(&self) -> Option<f64> {
+        let top = self.top_line();
+        if top == 0 {
+            return None;
+        }
+        Some((top as f64 / self.total_lines() as f64).clamp(0.0, 1.0))
+    }
+
+    fn apply_mode(&self) {
+        let Some(p) = &self.preview else {
+            return;
+        };
+        let show_view = self.want_view.get() && !self.loading.get();
+        let was_viewing = self.viewing.get();
+        if show_view {
+            if self.preview_stale.replace(false) {
+                let text = self
+                    .buffer
+                    .text(&self.buffer.start_iter(), &self.buffer.end_iter(), false);
+                let frac = self.top_fraction();
+                if self.preview_rendered.replace(true) {
+                    p.md.render_at(&text, frac);
+                } else {
+                    p.md.render_new(&text, frac);
+                }
+            }
+            self.widget.set_visible_child_name("view");
+        } else {
+            self.widget.set_visible_child_name("edit");
+            // Leaving the rendered view: put the source where the reader was.
+            if was_viewing {
+                let adj = p.scroller.vadjustment();
+                if adj.page_size() > 1.0 && adj.value() > 1.0 {
+                    let frac = (adj.value() / adj.upper().max(1.0)).clamp(0.0, 1.0);
+                    let line = (self.total_lines() as f64 * frac) as usize;
+                    self.apply_jump(line, line);
+                }
+            }
+        }
+        self.viewing.set(show_view);
+        (self.hook)(&self.path, DocEvent::Mode);
     }
 
     // --- loading ---------------------------------------------------------
@@ -301,6 +536,8 @@ impl Doc {
             // A path that doesn't exist yet is a new, empty file: it is
             // created by the first save.
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                // A brand-new file: nothing to render, start typing.
+                self.want_view.set(false);
                 self.set_initial_text(b"");
                 self.finish();
                 return;
@@ -450,6 +687,7 @@ impl Doc {
             let (c, t) = jump_lines(j, total);
             self.apply_jump(c, t);
         }
+        self.apply_mode();
         (self.hook)(&self.path, DocEvent::Progress);
         (self.hook)(&self.path, DocEvent::Finished);
     }
@@ -461,6 +699,9 @@ impl Doc {
         self.progress.set(1.0);
         *self.blocked.borrow_mut() = Some(msg);
         self.view.set_editable(false);
+        // Nothing worth rendering: show the (empty, read-only) source.
+        self.want_view.set(false);
+        self.apply_mode();
         (self.hook)(&self.path, DocEvent::Progress);
         (self.hook)(&self.path, DocEvent::Finished);
     }

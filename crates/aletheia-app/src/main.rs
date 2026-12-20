@@ -110,38 +110,41 @@ fn main() -> glib::ExitCode {
         aletheia_ui::style::load();
     });
 
-    if text_editor {
-        // Files from the command line become tabs; with no files the saved
-        // session (open tabs, active tab, positions) is restored.
-        let editor: Rc<RefCell<Option<Rc<aletheia_ui::texteditor::TextEditorWindow>>>> =
-            Rc::default();
-        let get_editor = {
-            let editor = editor.clone();
-            move |app: &gtk::Application| {
-                let mut slot = editor.borrow_mut();
-                slot.get_or_insert_with(|| aletheia_ui::texteditor::TextEditorWindow::new(app))
-                    .clone()
+    // One editor window (tabs, colours, big-file loading, rendered Markdown)
+    // shared by `--text-editor` and by plain file opening. Rebuilt if the user
+    // closed it, because a destroyed GtkWindow cannot be shown again.
+    let editor: Rc<RefCell<Option<Rc<aletheia_ui::texteditor::TextEditorWindow>>>> =
+        Rc::default();
+    let get_editor = {
+        let editor = editor.clone();
+        move |app: &gtk::Application| {
+            let mut slot = editor.borrow_mut();
+            if slot.as_ref().map_or(false, |e| e.is_closed()) {
+                *slot = None;
             }
-        };
-        {
-            let get_editor = get_editor.clone();
-            app.connect_open(move |app, files, _hint| {
-                let paths: Vec<std::path::PathBuf> =
-                    files.iter().filter_map(|f| f.path()).collect();
-                get_editor(app).open_paths(&paths);
-            });
+            slot.get_or_insert_with(|| aletheia_ui::texteditor::TextEditorWindow::new(app))
+                .clone()
         }
+    };
+
+    // Files handed over by the command line, the file manager or `xdg-open`
+    // (no flag needed): every file becomes a tab. Markdown files open
+    // rendered, Ctrl+E switches to the coloured source editor. The notes
+    // database is never touched on this path.
+    {
+        let get_editor = get_editor.clone();
+        app.connect_open(move |app, files, _hint| {
+            let paths: Vec<std::path::PathBuf> = files.iter().filter_map(|f| f.path()).collect();
+            get_editor(app).open_paths(&paths);
+        });
+    }
+
+    if text_editor {
+        // No files: the saved session (open tabs, active tab, positions) is
+        // restored.
         app.connect_activate(move |app| get_editor(app).present());
         return app.run();
     }
-
-    // Markdown files handed over by the file manager / `xdg-open`: each one
-    // opens fullscreen in the rendered viewer (no notes database involved).
-    app.connect_open(|app, files, _hint| {
-        for file in files {
-            aletheia_ui::mdfile::open_file(app, file);
-        }
-    });
 
     let main_window: Rc<RefCell<Option<gtk::Window>>> = Rc::default();
     app.connect_activate(move |app| {

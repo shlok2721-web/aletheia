@@ -11,13 +11,19 @@
 //! * Raw (unrendered) text is coloured by a GtkSourceView scheme generated
 //!   from the app palette (`aletheia_render_gtk::scheme`), language picked
 //!   from the file name (Markdown included).
+//! * **Markdown files open rendered** (headings, tables, code blocks, links)
+//!   and flip to the coloured source editor with Ctrl+E (Esc goes back). This
+//!   replaced the old stand-alone Markdown viewer (`mdfile`): `aletheia
+//!   notes.md` and `aletheia --text-editor notes.md` now land in the same
+//!   window.
 //! * Big files open at once and fill in progressively — see [`bigfile`] and
 //!   [`doc`].
 //!
 //! Shortcuts: Ctrl+O open · Ctrl+S save · Ctrl+Shift+S save all · Ctrl+W close
 //! tab · Ctrl+Tab / Ctrl+Shift+Tab (or Ctrl+PgDn/PgUp) switch tabs · Ctrl+G
 //! go to line (`1200`) or percentage (`75%`) · Ctrl+F find · Ctrl+H replace ·
-//! Ctrl +/-/0 zoom · F11 fullscreen.
+//! Ctrl +/-/0 zoom · F11 fullscreen · (Markdown) Ctrl+E rendered/source,
+//! Esc back to rendered, Home/End top/bottom of the rendered view.
 
 mod bigfile;
 mod doc;
@@ -58,6 +64,8 @@ struct Inner {
     last_saved: RefCell<String>,
     /// Set once the user confirmed closing the window.
     quitting: Cell<bool>,
+    /// Set when the GTK window has been destroyed (see [`TextEditorWindow::is_closed`]).
+    closed: Cell<bool>,
 }
 
 pub struct TextEditorWindow {
@@ -128,8 +136,17 @@ impl TextEditorWindow {
                 session: RefCell::new(session.clone()),
                 last_saved: RefCell::new(String::new()),
                 quitting: Cell::new(false),
+                closed: Cell::new(false),
             }),
         });
+        {
+            let weak = this.weak();
+            this.inner.window.connect_destroy(move |_| {
+                if let Some(this) = Self::from_weak(&weak) {
+                    this.inner.closed.set(true);
+                }
+            });
+        }
         {
             let weak = this.weak();
             open_btn.connect_clicked(move |_| {
@@ -154,6 +171,12 @@ impl TextEditorWindow {
 
     pub fn present(&self) {
         self.inner.window.present();
+    }
+
+    /// The window was closed; the owner must build a new one for the next
+    /// file (a destroyed `GtkWindow` cannot be shown again).
+    pub fn is_closed(&self) -> bool {
+        self.inner.closed.get()
     }
 
     /// Open files as tabs (the last one becomes active). Already-open files
@@ -204,10 +227,15 @@ impl TextEditorWindow {
                         this.update_status();
                     }
                 }
-                DocEvent::Finished => {
+                DocEvent::Finished | DocEvent::Mode => {
                     if this.inner.tabs.active_path().as_deref() == Some(path) {
                         this.point_find_bar_at_active();
                         this.update_status();
+                    }
+                }
+                DocEvent::Rendered => {
+                    if this.inner.tabs.active_path().as_deref() == Some(path) {
+                        this.inner.find_bar.refresh_if_open();
                     }
                 }
             }
@@ -230,7 +258,7 @@ impl TextEditorWindow {
             };
             let doc = this.inner.docs.borrow_mut().remove(path);
             if let Some(doc) = doc {
-                this.inner.stack.remove(&doc.scroller);
+                this.inner.stack.remove(&doc.widget);
             }
             this.inner
                 .session
@@ -278,11 +306,15 @@ impl TextEditorWindow {
                 let doc = Doc::new(path, self.inner.scheme.as_ref(), restore, self.make_hook());
                 self.inner
                     .stack
-                    .add_named(&doc.scroller, Some(&path.display().to_string()));
+                    .add_named(&doc.widget, Some(&path.display().to_string()));
                 self.inner
                     .docs
                     .borrow_mut()
                     .insert(path.to_path_buf(), doc.clone());
+                // Markdown tabs come back in the mode they were left in.
+                if doc.is_markdown() && self.inner.session.borrow().edit_of(path) {
+                    doc.set_view_wanted(false);
+                }
                 // Lazy: the file is read here, the first time its tab is shown.
                 doc.load();
                 doc
@@ -304,16 +336,27 @@ impl TextEditorWindow {
         self.persist_session();
     }
 
+    /// Aim the find/replace bar at whatever is on screen: the rendered
+    /// Markdown (search only) or the source buffer (search + replace).
     fn point_find_bar_at_active(&self) {
-        if let Some(doc) = self.active_doc() {
-            self.inner.find_bar.set_target(
-                doc.buffer.upcast_ref::<gtk::TextBuffer>(),
-                doc.view.upcast_ref::<gtk::TextView>(),
-                &doc.match_tag,
-                &doc.active_tag,
-                !doc.is_loading() && doc.blocked_reason().is_none(),
-            );
+        let Some(doc) = self.active_doc() else {
+            return;
+        };
+        if doc.is_viewing() {
+            if let Some(p) = doc.preview() {
+                self.inner
+                    .find_bar
+                    .set_target(p.md.buffer(), &p.view, &p.match_tag, &p.active_tag, false);
+                return;
+            }
         }
+        self.inner.find_bar.set_target(
+            doc.buffer.upcast_ref::<gtk::TextBuffer>(),
+            doc.view.upcast_ref::<gtk::TextView>(),
+            &doc.match_tag,
+            &doc.active_tag,
+            !doc.is_loading() && doc.blocked_reason().is_none(),
+        );
     }
 
     fn confirm_close_tab(&self, doc: Rc<Doc>) {
@@ -443,13 +486,19 @@ impl TextEditorWindow {
             self.inner.msg_label.set_label("");
             return;
         };
-        let (line, col) = doc.cursor_pos();
-        self.inner.pos_label.set_label(&format!(
-            "Ln {}, Col {}  ·  {} lines",
-            group(line),
-            col,
-            group(doc.total_lines())
-        ));
+        if doc.is_viewing() {
+            self.inner
+                .pos_label
+                .set_label(&format!("{} lines", group(doc.total_lines())));
+        } else {
+            let (line, col) = doc.cursor_pos();
+            self.inner.pos_label.set_label(&format!(
+                "Ln {}, Col {}  ·  {} lines",
+                group(line),
+                col,
+                group(doc.total_lines())
+            ));
+        }
         self.inner.lang_label.set_label(&doc.language_name());
         self.inner
             .msg_label
@@ -470,10 +519,15 @@ impl TextEditorWindow {
                         Some(d) => d.saved_position(),
                         None => saved.position_of(&path),
                     };
+                    let edit = match docs.get(&path) {
+                        Some(d) => d.is_markdown() && !d.wants_view(),
+                        None => saved.edit_of(&path),
+                    };
                     TabState {
                         path,
                         cursor_line,
                         top_line,
+                        edit,
                     }
                 })
                 .collect()
@@ -599,6 +653,15 @@ impl TextEditorWindow {
                 Key::Page_Down if ctrl => inner.tabs.cycle(true),
                 Key::Page_Up if ctrl => inner.tabs.cycle(false),
                 Key::g | Key::G if ctrl => this.goto_prompt(),
+                // Markdown: rendered view <-> coloured source.
+                Key::e | Key::E
+                    if ctrl && this.active_doc().map_or(false, |d| d.is_markdown()) =>
+                {
+                    if let Some(d) = this.active_doc() {
+                        d.toggle_mode();
+                        d.focus();
+                    }
+                }
                 Key::f | Key::F if ctrl => {
                     if this.active_doc().is_some() {
                         this.point_find_bar_at_active();
@@ -617,7 +680,27 @@ impl TextEditorWindow {
                         d.focus();
                     }
                 }
+                // Esc in a Markdown source editor goes back to the rendered view.
+                Key::Escape
+                    if this
+                        .active_doc()
+                        .map_or(false, |d| d.is_markdown() && !d.is_viewing() && !d.is_loading()) =>
+                {
+                    if let Some(d) = this.active_doc() {
+                        d.set_view_wanted(true);
+                        d.focus();
+                    }
+                }
                 Key::F11 => inner.window.set_fullscreened(!inner.window.is_fullscreen()),
+                // Rendered view: Home/End jump to the top/bottom of the document.
+                Key::Home | Key::End
+                    if !inner.find_bar.is_open()
+                        && this.active_doc().map_or(false, |d| d.is_viewing()) =>
+                {
+                    if let Some(d) = this.active_doc() {
+                        d.jump_to_edge(key == Key::End);
+                    }
+                }
                 // The real end of a still-loading file isn't in the buffer
                 // yet: jump to it through the loader instead.
                 Key::End if ctrl => match this.active_doc() {

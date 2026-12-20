@@ -155,7 +155,7 @@ impl FindBar {
 
         let replace_entry = gtk::Entry::builder()
             .hexpand(true)
-            .placeholder_text("Replace with…")
+            .placeholder_text("Replace with…  (Enter: replace · Ctrl+Enter: all)")
             .css_classes(["al-search-entry"])
             .build();
         replace_row.append(&replace_entry);
@@ -221,10 +221,36 @@ impl FindBar {
             active_tag: active_tag.clone(),
             editable,
         });
-        self.inner.replace_row.set_sensitive(editable);
+        self.apply_editable(editable);
         if self.is_open() {
             self.refresh();
         }
+    }
+
+    /// Change only whether Replace / Replace All are allowed for the current
+    /// target (e.g. a big file finished loading). The replace *field* itself
+    /// is never disabled: a dead, unclickable text box is worse than a
+    /// disabled button next to it.
+    pub fn set_editable(&self, editable: bool) {
+        if let Some(t) = self.inner.target.borrow_mut().as_mut() {
+            t.editable = editable;
+        }
+        self.apply_editable(editable);
+    }
+
+    fn apply_editable(&self, editable: bool) {
+        self.inner.replace_row.set_sensitive(true);
+        self.inner.replace_entry.set_sensitive(true);
+        self.inner.replace_entry.set_editable(true);
+        self.inner.replace_btn.set_sensitive(editable);
+        self.inner.replace_all_btn.set_sensitive(editable);
+        let tip = if editable {
+            None
+        } else {
+            Some("Read-only here (rendered view or still loading) - press Ctrl+E to edit")
+        };
+        self.inner.replace_btn.set_tooltip_text(tip);
+        self.inner.replace_all_btn.set_tooltip_text(tip);
     }
 
     pub fn is_open(&self) -> bool {
@@ -255,6 +281,9 @@ impl FindBar {
         self.inner.root.set_visible(true);
         if with_replace {
             self.inner.replace_toggle.set_active(true);
+        }
+        if with_replace {
+            self.inner.replace_row.set_visible(true);
         }
         self.inner.find_entry.grab_focus();
         self.inner.find_entry.select_region(0, -1);
@@ -491,9 +520,9 @@ impl FindBar {
 
         // Enter / Shift+Enter navigate; Escape closes; Ctrl+H toggles
         // replace — from either the find or the replace field.
-        for entry in [
-            self.inner.find_entry.clone().upcast::<gtk::Widget>(),
-            self.inner.replace_entry.clone().upcast::<gtk::Widget>(),
+        for (entry, in_replace) in [
+            (self.inner.find_entry.clone().upcast::<gtk::Widget>(), false),
+            (self.inner.replace_entry.clone().upcast::<gtk::Widget>(), true),
         ] {
             let keys = gtk::EventControllerKey::new();
             keys.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -502,6 +531,17 @@ impl FindBar {
                 let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
                 let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
                 match keyval {
+                    // In the replace field Enter replaces the current match
+                    // (Ctrl+Enter: all of them); in the find field it steps
+                    // through the matches.
+                    gdk::Key::Return | gdk::Key::KP_Enter if in_replace => {
+                        if ctrl {
+                            this.replace_all();
+                        } else {
+                            this.replace_current();
+                        }
+                        glib::Propagation::Stop
+                    }
                     gdk::Key::Return | gdk::Key::KP_Enter => {
                         this.navigate(if shift { -1 } else { 1 });
                         glib::Propagation::Stop

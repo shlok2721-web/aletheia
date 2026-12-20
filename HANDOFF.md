@@ -14,6 +14,30 @@ whatever errors come up.** That is expected, not a sign anything is
 fundamentally wrong. See "Most likely first compile errors" below for a
 prioritized list of exactly where to look.
 
+## Unified file window: Markdown viewer merged into the text editor (NOT compiled)
+
+Source-only; first step is still `cargo build --workspace`.
+- `aletheia <file>` (no flag) and `xdg-open file.md` now open the **text editor
+  window** (`texteditor/`), not `mdfile`. `--text-editor` just selects the
+  separate app id and restores the saved tabs when no files are given.
+- `.md/.markdown/...` tabs own a `Preview` (`texteditor/doc.rs`): `Doc::widget`
+  is a `gtk::Stack` with `edit` (coloured sourceview) and `view` (rendered
+  `MarkdownBuffer`). They open rendered; Ctrl+E toggles, Esc (source) returns to
+  the rendered view, Home/End jump in the rendered view. Mode is saved per tab
+  (`TabState::edit`). Big files stay in source (read-only) until loaded.
+- Find bar follows the mode (`point_find_bar_at_active`): preview = search only,
+  source = search + replace. `DocEvent::{Mode,Rendered}` keep it in sync.
+- Replace box fix (`widgets/find_bar.rs`): the replace *row/entry* used to be made
+  insensitive whenever the target was not editable at that moment (loading,
+  rendered view) which looked like an unclickable box. Now only the Replace /
+  Replace All *buttons* are gated (`FindBar::set_editable`); Enter in the replace
+  field replaces, Ctrl+Enter replaces all.
+- Scheme parse error fixed (`render-gtk/src/scheme.rs`): an XML comment contained
+  `--text-editor` (a double hyphen is illegal in XML comments), so GtkSourceView
+  dropped the whole generated scheme file. A unit test guards it. The bad file on
+  disk is rewritten at the next start (`style::apply_editor_theme`).
+- `mdfile.rs` is now unused (kept, documented as superseded).
+
 ## Text editor mode: `aletheia --text-editor [files…]` (NOT compiled)
 
 Source-only. First step is still `cargo build --workspace` (Cargo.lock needs
