@@ -42,17 +42,16 @@ const AUTOSAVE_DEBOUNCE_MS: u32 = 400;
 /// Horizontal gutter of the editor pane (header, source and preview).
 const SIDE_MARGIN: i32 = 28;
 
+type NoteIdHandler = Box<dyn Fn(NoteId)>;
+
 struct Inner {
     state: SharedState,
     widget: GtkBox,
     breadcrumb: Label,
     title_entry: Entry,
-    view_mode_pill: gtk::Button,
     view_mode_label: Label,
     pin_btn: IconButton,
     star_btn: IconButton,
-    tag_btn: IconButton,
-    info_btn: IconButton,
     tags_row: GtkBox,
     tag_popover: gtk::Popover,
     info_popover: gtk::Popover,
@@ -85,7 +84,7 @@ struct Inner {
     suppress_change_handler: Cell<bool>,
     on_saved: RefCell<Option<Box<dyn Fn()>>>,
     on_changed: RefCell<Option<Box<dyn Fn()>>>,
-    on_delete: RefCell<Option<Box<dyn Fn(NoteId)>>>,
+    on_delete: RefCell<Option<NoteIdHandler>>,
     on_search: RefCell<Option<Box<dyn Fn()>>>,
     /// Open-note / open-file tabs. Tab contents load lazily, on first activation.
     tabs: Rc<TabBar>,
@@ -285,12 +284,9 @@ impl EditorPane {
                 widget,
                 breadcrumb,
                 title_entry,
-                view_mode_pill: view_mode_pill.clone(),
                 view_mode_label,
                 pin_btn: pin_btn.clone(),
                 star_btn: star_btn.clone(),
-                tag_btn: tag_btn.clone(),
-                info_btn: info_btn.clone(),
                 tags_row,
                 tag_popover,
                 info_popover,

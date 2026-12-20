@@ -906,7 +906,7 @@ impl Ui {
 
 fn sorted(v: &Vault) -> Vec<&VaultNote> {
     let mut notes: Vec<&VaultNote> = v.notes.iter().collect();
-    notes.sort_by(|a, b| b.modified.cmp(&a.modified));
+    notes.sort_by_key(|note| std::cmp::Reverse(note.modified));
     notes
 }
 

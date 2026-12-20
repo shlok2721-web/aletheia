@@ -317,7 +317,7 @@ impl ThemeKind {
         }
     }
 
-    pub fn from_str(s: &str) -> Self {
+    pub fn from_name(s: &str) -> Self {
         match s {
             "obsidian-warm" => ThemeKind::ObsidianWarm,
             _ => ThemeKind::Dark,

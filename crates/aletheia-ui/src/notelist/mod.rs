@@ -54,16 +54,17 @@ struct Inner {
     search_row: GtkBox,
     search_entry: gtk::SearchEntry,
     list_box: GtkBox,
-    sort_btn: IconButton,
     context_menu: gtk::Popover,
-    on_select: RefCell<Option<Box<dyn Fn(NoteId)>>>,
-    on_created: RefCell<Option<Box<dyn Fn(NoteId)>>>,
+    on_select: RefCell<Option<NoteIdHandler>>,
+    on_created: RefCell<Option<NoteIdHandler>>,
     on_changed: RefCell<Option<Box<dyn Fn()>>>,
-    on_delete: RefCell<Option<Box<dyn Fn(NoteId)>>>,
+    on_delete: RefCell<Option<NoteIdHandler>>,
     current_notebook: RefCell<Option<NotebookId>>,
     query: RefCell<String>,
     sort: Cell<SortMode>,
 }
+
+type NoteIdHandler = Box<dyn Fn(NoteId)>;
 
 #[derive(Clone)]
 pub struct NoteList {
@@ -156,7 +157,6 @@ impl NoteList {
                 search_row,
                 search_entry,
                 list_box,
-                sort_btn: sort_btn.clone(),
                 context_menu,
                 on_select: RefCell::new(None),
                 on_created: RefCell::new(None),

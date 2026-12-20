@@ -157,17 +157,15 @@ fn app_data_dir() -> anyhow::Result<std::path::PathBuf> {
 /// render a window around).
 fn show_fatal_error_dialog(app: &gtk::Application, message: &str) {
     use gtk::prelude::*;
-    let dialog = gtk::MessageDialog::new(
-        None::<&gtk::Window>,
-        gtk::DialogFlags::MODAL,
-        gtk::MessageType::Error,
-        gtk::ButtonsType::Close,
-        format!("Aletheia couldn't open your notes.\n\n{message}"),
-    );
+    let dialog = gtk::AlertDialog::builder()
+        .message("Aletheia couldn't open your notes.")
+        .detail(message)
+        .buttons(["Close"])
+        .default_button(0)
+        .modal(true)
+        .build();
     let app = app.clone();
-    dialog.connect_response(move |dialog, _| {
-        dialog.close();
+    dialog.choose(None::<&gtk::Window>, gio::Cancellable::NONE, move |_| {
         app.quit();
     });
-    dialog.present();
 }

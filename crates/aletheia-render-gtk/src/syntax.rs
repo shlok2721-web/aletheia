@@ -216,7 +216,7 @@ static TOKEN_RE: Lazy<Regex> = Lazy::new(|| {
         r#"|(?P<number>\b0[xXbBoO][0-9a-fA-F_]+\b|\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?[a-zA-Z_]*\b)"#,
         r#"|(?P<decorator>^[ \t]*[@#]\[[^\]]*\]|@[A-Za-z_][A-Za-z0-9_]*)"#,
         r#"|(?P<boolean>\b(?:true|false|True|False|null|None|nil|undefined|NULL)\b)"#,
-        r#"|(?P<function>\b[A-Za-z_][A-Za-z0-9_]*\b(?=\s*\())"#,
+        r#"|(?P<function>\b[A-Za-z_][A-Za-z0-9_]*\b)\s*\("#,
         r#"|(?P<word>\b[A-Za-z_][A-Za-z0-9_]*\b)"#
     ))
     .expect("TOKEN_RE is a fixed, unit-tested pattern")
@@ -311,5 +311,14 @@ mod tests {
     fn unknown_language_falls_back_without_panicking() {
         let spans = highlight("some-made-up-lang", "whatever(1, 2)");
         assert!(spans.iter().any(|s| s.category == Category::Function));
+    }
+
+    #[test]
+    fn function_highlight_excludes_whitespace_and_parenthesis() {
+        let code = "invoke \t(value)";
+        let spans = highlight("unknown", code);
+        assert!(spans.iter().any(|span| {
+            span.category == Category::Function && &code[span.start..span.end] == "invoke"
+        }));
     }
 }

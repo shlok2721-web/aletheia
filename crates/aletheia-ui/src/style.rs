@@ -72,7 +72,7 @@ thread_local! {
     /// `aletheia_render_gtk::tags::build_tag_table`) use the same colors
     /// the chrome CSS was just generated from.
     static CURRENT_THEME: RefCell<aletheia_render_gtk::Theme> =
-        RefCell::new(aletheia_render_gtk::ThemeKind::from_str(config::DEFAULT_THEME).resolve());
+        RefCell::new(aletheia_render_gtk::ThemeKind::from_name(config::DEFAULT_THEME).resolve());
 }
 
 /// The palette every new `MarkdownBuffer`/tag table should be built with —
@@ -187,7 +187,15 @@ fn tune_text_rendering() {
     set("gtk-xft-hintstyle", &"hintslight");
     set("gtk-xft-rgba", &"none");
     set("gtk-enable-animations", &true);
-    set("gtk-application-prefer-dark-theme", &true);
+    if let Some(property) = settings.find_property("gtk-interface-color-scheme") {
+        if let Some(class) = glib::EnumClass::with_type(property.value_type()) {
+            if let Some(dark) = class.value_by_nick("dark") {
+                let mut value = glib::Value::from_type(property.value_type());
+                value.set_enum(dark.value());
+                settings.set_property_from_value("gtk-interface-color-scheme", &value);
+            }
+        }
+    }
 }
 
 /// (Re)read `user.css` into its provider. Missing file => no overrides.
@@ -223,7 +231,7 @@ pub fn apply_ui(cfg: &UiConfig) {
 pub fn apply_editor_theme(cfg: &UiConfig) {
     use aletheia_render_gtk::{scheme, ThemeKind};
 
-    let kind = ThemeKind::from_str(&cfg.theme_name);
+    let kind = ThemeKind::from_name(&cfg.theme_name);
     let theme = kind.resolve();
 
     THEME_PROVIDER.with(|p| p.load_from_string(&scheme::chrome_css(&theme)));

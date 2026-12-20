@@ -48,11 +48,13 @@ struct Inner {
     delete_button: gtk::Button,
     /// Row the context menu was opened on (`None` = the "Quick Access" row).
     context_target: RefCell<Option<NotebookId>>,
-    on_select: RefCell<Option<Box<dyn Fn(Option<NotebookId>)>>>,
+    on_select: RefCell<Option<NotebookSelectHandler>>,
     /// Fired after a structural change (create / rename / delete) so the
     /// rest of the window can refresh titles and lists.
     on_changed: RefCell<Option<Box<dyn Fn()>>>,
 }
+
+type NotebookSelectHandler = Box<dyn Fn(Option<NotebookId>)>;
 
 #[derive(Clone)]
 pub struct NotebookTree {

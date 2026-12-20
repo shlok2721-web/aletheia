@@ -98,9 +98,11 @@ pub struct TabBar {
     row: GtkBox,
     tabs: RefCell<Vec<Rc<OpenTab>>>,
     active: Cell<Option<usize>>,
-    on_activate: RefCell<Option<Box<dyn Fn(&TabSource, bool)>>>,
+    on_activate: RefCell<Option<ActivateHandler>>,
     on_all_closed: RefCell<Option<Box<dyn Fn()>>>,
 }
+
+type ActivateHandler = Box<dyn Fn(&TabSource, bool)>;
 
 impl TabBar {
     pub fn new() -> Rc<Self> {

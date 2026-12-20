@@ -322,7 +322,7 @@ impl UiConfig {
                 }
                 "theme_name" => {
                     // Accept any value here (unlike `last_opened_note`'s
-                    // UUID check) — `ThemeKind::from_str` already treats
+                    // UUID check) — `ThemeKind::from_name` already treats
                     // an unrecognized string as "fall back to Dark", so a
                     // typo or a future-version theme name can never be a
                     // parse error, just a silent fallback.
