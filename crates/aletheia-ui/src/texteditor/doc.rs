@@ -500,9 +500,9 @@ impl Doc {
         let was_viewing = self.viewing.get();
         if show_view {
             if self.preview_stale.replace(false) {
-                let text = self
-                    .buffer
-                    .text(&self.buffer.start_iter(), &self.buffer.end_iter(), false);
+                let text =
+                    self.buffer
+                        .text(&self.buffer.start_iter(), &self.buffer.end_iter(), false);
                 let frac = self.top_fraction();
                 if self.preview_rendered.replace(true) {
                     p.md.render_at(&text, frac);

@@ -344,9 +344,13 @@ impl TextEditorWindow {
         };
         if doc.is_viewing() {
             if let Some(p) = doc.preview() {
-                self.inner
-                    .find_bar
-                    .set_target(p.md.buffer(), &p.view, &p.match_tag, &p.active_tag, false);
+                self.inner.find_bar.set_target(
+                    p.md.buffer(),
+                    &p.view,
+                    &p.match_tag,
+                    &p.active_tag,
+                    false,
+                );
                 return;
             }
         }
@@ -654,9 +658,7 @@ impl TextEditorWindow {
                 Key::Page_Up if ctrl => inner.tabs.cycle(false),
                 Key::g | Key::G if ctrl => this.goto_prompt(),
                 // Markdown: rendered view <-> coloured source.
-                Key::e | Key::E
-                    if ctrl && this.active_doc().map_or(false, |d| d.is_markdown()) =>
-                {
+                Key::e | Key::E if ctrl && this.active_doc().is_some_and(|d| d.is_markdown()) => {
                     if let Some(d) = this.active_doc() {
                         d.toggle_mode();
                         d.focus();
@@ -684,7 +686,7 @@ impl TextEditorWindow {
                 Key::Escape
                     if this
                         .active_doc()
-                        .map_or(false, |d| d.is_markdown() && !d.is_viewing() && !d.is_loading()) =>
+                        .is_some_and(|d| d.is_markdown() && !d.is_viewing() && !d.is_loading()) =>
                 {
                     if let Some(d) = this.active_doc() {
                         d.set_view_wanted(true);
@@ -695,7 +697,7 @@ impl TextEditorWindow {
                 // Rendered view: Home/End jump to the top/bottom of the document.
                 Key::Home | Key::End
                     if !inner.find_bar.is_open()
-                        && this.active_doc().map_or(false, |d| d.is_viewing()) =>
+                        && this.active_doc().is_some_and(|d| d.is_viewing()) =>
                 {
                     if let Some(d) = this.active_doc() {
                         d.jump_to_edge(key == Key::End);
