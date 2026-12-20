@@ -170,8 +170,8 @@ pub fn load() {
 
 /// Crisp, even text on the dark theme: greyscale antialiasing (no colour
 /// fringes against near-black panels), slight hinting (keeps Segoe UI's
-/// letterforms true while snapping stems vertically) and the dark variant of
-/// the system theme for scrollbars, popovers and the settings window.
+/// letterforms true while snapping stems vertically), and the system color
+/// scheme for native controls such as scrollbars and popovers.
 /// Each property is checked first so an older GTK never panics here.
 fn tune_text_rendering() {
     let Some(settings) = gtk::Settings::default() else {
@@ -187,15 +187,6 @@ fn tune_text_rendering() {
     set("gtk-xft-hintstyle", &"hintslight");
     set("gtk-xft-rgba", &"none");
     set("gtk-enable-animations", &true);
-    if let Some(property) = settings.find_property("gtk-interface-color-scheme") {
-        if let Some(class) = glib::EnumClass::with_type(property.value_type()) {
-            if let Some(dark) = class.value_by_nick("dark") {
-                let mut value = glib::Value::from_type(property.value_type());
-                value.set_enum(dark.value());
-                settings.set_property_from_value("gtk-interface-color-scheme", &value);
-            }
-        }
-    }
 }
 
 /// (Re)read `user.css` into its provider. Missing file => no overrides.
