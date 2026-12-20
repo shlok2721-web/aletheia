@@ -160,13 +160,18 @@ impl Doc {
             .css_classes(["al-textedit-scroller"])
             .build();
 
-        let (match_tag, active_tag) = add_search_tags(buffer.upcast_ref::<gtk::TextBuffer>(), "al-te-find");
+        let (match_tag, active_tag) =
+            add_search_tags(buffer.upcast_ref::<gtk::TextBuffer>(), "al-te-find");
 
         let suppress = Rc::new(Cell::new(false));
         let dirty = Rc::new(Cell::new(false));
         {
-            let (suppress, dirty, hook, path) =
-                (suppress.clone(), dirty.clone(), hook.clone(), path.to_path_buf());
+            let (suppress, dirty, hook, path) = (
+                suppress.clone(),
+                dirty.clone(),
+                hook.clone(),
+                path.to_path_buf(),
+            );
             buffer.connect_changed(move |_| {
                 if suppress.get() {
                     return;
@@ -405,9 +410,11 @@ impl Doc {
         (self.hook)(&self.path, DocEvent::Progress);
 
         let weak = Rc::downgrade(self);
-        glib::timeout_add_local(Duration::from_millis(TICK_MS), move || match weak.upgrade() {
-            Some(doc) => doc.tick(),
-            None => glib::ControlFlow::Break,
+        glib::timeout_add_local(Duration::from_millis(TICK_MS), move || {
+            match weak.upgrade() {
+                Some(doc) => doc.tick(),
+                None => glib::ControlFlow::Break,
+            }
         });
     }
 
@@ -548,8 +555,7 @@ impl Doc {
                 };
                 let Some(c) = l.index.get(i) else { break };
                 l.states[i] = ChunkState::Requested;
-                if l
-                    .req_tx
+                if l.req_tx
                     .send(Req {
                         idx: i,
                         offset: c.offset,
@@ -630,8 +636,11 @@ impl Doc {
 
     fn visible_chunks(&self, index: &ChunkIndex) -> (usize, usize) {
         if let Some((line, ticks)) = self.jump_focus.get() {
-            self.jump_focus
-                .set(if ticks > 1 { Some((line, ticks - 1)) } else { None });
+            self.jump_focus.set(if ticks > 1 {
+                Some((line, ticks - 1))
+            } else {
+                None
+            });
             let c = index.chunk_for_line(line);
             return (c, c);
         }
@@ -643,7 +652,10 @@ impl Doc {
         };
         let top = line_at(rect.y()).unwrap_or(0);
         let bottom = line_at(rect.y() + rect.height()).unwrap_or(top);
-        (index.chunk_for_line(top), index.chunk_for_line(bottom.max(top)))
+        (
+            index.chunk_for_line(top),
+            index.chunk_for_line(bottom.max(top)),
+        )
     }
 
     // --- jumping ---------------------------------------------------------
@@ -728,7 +740,8 @@ fn jump_lines(j: Jump, total_lines: usize) -> (usize, usize) {
     match j {
         Jump::Line { cursor, top } => (cursor, top),
         Jump::Fraction(f) => {
-            let line = ((total_lines.saturating_sub(1)) as f64 * f.clamp(0.0, 1.0)).round() as usize;
+            let line =
+                ((total_lines.saturating_sub(1)) as f64 * f.clamp(0.0, 1.0)).round() as usize;
             (line, line)
         }
     }

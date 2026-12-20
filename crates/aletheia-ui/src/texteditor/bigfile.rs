@@ -247,8 +247,13 @@ mod tests {
         assert!(!eof);
         assert_eq!(*first.last().unwrap(), b'\n');
         let nl = count_newlines(&first);
-        let rest =
-            build_index(Cursor::new(&data[first.len()..]), first.len() as u64, nl, 4096).unwrap();
+        let rest = build_index(
+            Cursor::new(&data[first.len()..]),
+            first.len() as u64,
+            nl,
+            4096,
+        )
+        .unwrap();
         assert_eq!(rest[0].first_line, nl);
         assert_eq!(
             first.len() + rest.iter().map(|c| c.len).sum::<usize>(),
@@ -276,7 +281,10 @@ mod tests {
         for i in 0..idx.len() {
             let c = idx.get(i).unwrap();
             assert_eq!(idx.chunk_for_line(c.first_line), i);
-            assert_eq!(idx.chunk_for_line(c.first_line + c.newlines.saturating_sub(1)), i);
+            assert_eq!(
+                idx.chunk_for_line(c.first_line + c.newlines.saturating_sub(1)),
+                i
+            );
         }
     }
 

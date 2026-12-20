@@ -232,7 +232,11 @@ impl TextEditorWindow {
             if let Some(doc) = doc {
                 this.inner.stack.remove(&doc.scroller);
             }
-            this.inner.session.borrow_mut().tabs.retain(|t| t.path != path);
+            this.inner
+                .session
+                .borrow_mut()
+                .tabs
+                .retain(|t| t.path != path);
         });
 
         let weak = self.weak();
@@ -394,11 +398,7 @@ impl TextEditorWindow {
             .modal(true)
             .buttons(["OK"])
             .build()
-            .choose(
-                Some(&self.inner.window),
-                gio::Cancellable::NONE,
-                |_| {},
-            );
+            .choose(Some(&self.inner.window), gio::Cancellable::NONE, |_| {});
     }
 
     fn goto_prompt(&self) {
@@ -617,9 +617,7 @@ impl TextEditorWindow {
                         d.focus();
                     }
                 }
-                Key::F11 => inner
-                    .window
-                    .set_fullscreened(!inner.window.is_fullscreen()),
+                Key::F11 => inner.window.set_fullscreened(!inner.window.is_fullscreen()),
                 // The real end of a still-loading file isn't in the buffer
                 // yet: jump to it through the loader instead.
                 Key::End if ctrl => match this.active_doc() {

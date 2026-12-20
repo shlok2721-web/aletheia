@@ -158,7 +158,11 @@ impl TabBar {
             return;
         }
         let cur = self.active.get().unwrap_or(0);
-        let next = if forward { (cur + 1) % n } else { (cur + n - 1) % n };
+        let next = if forward {
+            (cur + 1) % n
+        } else {
+            (cur + n - 1) % n
+        };
         self.activate(next);
     }
 
