@@ -1,0 +1,124 @@
+name: Autofix & Build
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+# Needed so the autofix job can push its commit back to the branch.
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Run `cargo fmt` + `cargo clippy --fix`, then commit & push any changes.
+  # ---------------------------------------------------------------------------
+  autofix:
+    name: Autofix (fmt + clippy)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Check out the real branch (not the PR merge ref) so we can push to it.
+          # For PRs from forks, check out the fork's branch (push is skipped below).
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.head_ref || github.ref_name }}
+
+      - name: Install system dependencies (GTK4)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libgtk-4-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: cargo fmt (apply)
+        run: cargo fmt --all
+
+      - name: cargo clippy --fix
+        run: |
+          cargo clippy --fix --allow-dirty --allow-staged \
+            --workspace --all-targets --all-features
+
+      # clippy --fix can leave code slightly unformatted, so format once more.
+      - name: cargo fmt (apply again)
+        run: cargo fmt --all
+
+      - name: Verify formatting
+        run: cargo fmt --all -- --check
+
+      - name: Commit & push fixes
+        # Can't push to a fork's branch with the default token.
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # Ignore Rust build artifacts
+          if ! grep -qxF '/target/' .gitignore 2>/dev/null; then
+            echo '/target/' >> .gitignore
+          fi
+
+          # Stage tracked, untracked and deleted files
+          git add -A
+
+          # Check staged changes
+          if git diff --cached --quiet; then
+            echo "Nothing to fix."
+            exit 0
+          fi
+
+          git commit -m "chore: autofix cargo fmt and clippy"
+
+          git push origin "HEAD:refs/heads/${BRANCH}"
+
+  # ---------------------------------------------------------------------------
+  # 2. Build the release binary from the (now fixed) branch and upload it.
+  # ---------------------------------------------------------------------------
+  build:
+    name: Build release binary
+    needs: autofix
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          # Re-fetch the branch tip so we pick up the autofix commit.
+          ref: ${{ github.head_ref || github.ref_name }}
+
+      - name: Install system dependencies (GTK4)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libgtk-4-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release -p aletheia-app
+
+      - name: Upload binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aletheia-linux-x86_64
+          path: target/release/aletheia
+          if-no-files-found: error
+          retention-days: 14
