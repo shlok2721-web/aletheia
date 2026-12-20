@@ -116,7 +116,10 @@ impl Matcher {
                 continue;
             }
             if self.whole_word {
-                let before_ok = text[..s].chars().next_back().map_or(true, |c| !is_word_char(c));
+                let before_ok = text[..s]
+                    .chars()
+                    .next_back()
+                    .map_or(true, |c| !is_word_char(c));
                 let after_ok = text[e..].chars().next().map_or(true, |c| !is_word_char(c));
                 if !(before_ok && after_ok) {
                     pos = next_char_boundary(text, s);

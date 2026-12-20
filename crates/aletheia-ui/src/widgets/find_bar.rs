@@ -297,12 +297,12 @@ impl FindBar {
             .target
             .borrow()
             .as_ref()
-            .map_or(false, |t| t.editable);
+            .is_some_and(|t| t.editable);
         self.inner.replace_all_btn.set_sensitive(on || editable);
         if on {
-            self.inner.replace_all_btn.set_tooltip_text(Some(
-                "Replace in the whole file on disk (Ctrl+Z undoes it)",
-            ));
+            self.inner
+                .replace_all_btn
+                .set_tooltip_text(Some("Replace in the whole file on disk (Ctrl+Z undoes it)"));
         } else if editable {
             self.inner.replace_all_btn.set_tooltip_text(None);
         }
@@ -407,13 +407,11 @@ impl FindBar {
         // counts each as one character, so matches after the first anchor
         // would be a few characters off. `slice` keeps a U+FFFC placeholder
         // per anchor so offsets line up with the buffer.
-        let text = target
-            .buffer
-            .slice(
-                &target.buffer.start_iter(),
-                &target.buffer.end_iter(),
-                false,
-            );
+        let text = target.buffer.slice(
+            &target.buffer.start_iter(),
+            &target.buffer.end_iter(),
+            false,
+        );
         let found = search::find_matches(text.as_str(), &query, &self.options());
         drop(text);
         match found {
@@ -509,17 +507,17 @@ impl FindBar {
         // Only move the view when the match is not already on screen.
         let loc = target.view.iter_location(&start);
         let vis = target.view.visible_rect();
-        if vis.height() <= 1
-            || loc.y() < vis.y()
-            || loc.y() + loc.height() > vis.y() + vis.height()
+        if vis.height() <= 1 || loc.y() < vis.y() || loc.y() + loc.height() > vis.y() + vis.height()
         {
-            target
-                .view
-                .scroll_to_iter(&mut start, 0.1, true, 0.5, 0.3);
+            target.view.scroll_to_iter(&mut start, 0.1, true, 0.5, 0.3);
         }
         self.paint_visible();
         let total = self.inner.matches.borrow().len();
-        let plus = if total >= search::MAX_MATCHES { "+" } else { "" };
+        let plus = if total >= search::MAX_MATCHES {
+            "+"
+        } else {
+            ""
+        };
         self.inner
             .count_label
             .set_label(&format!("{} of {total}{plus}", index + 1));
@@ -583,9 +581,7 @@ impl FindBar {
         if !target.editable {
             let handler = self.inner.deferred_handler.borrow().clone();
             let query = self.inner.find_entry.text().to_string();
-            if let (true, Some(h), false) =
-                (self.inner.deferred.get(), handler, query.is_empty())
-            {
+            if let (true, Some(h), false) = (self.inner.deferred.get(), handler, query.is_empty()) {
                 self.inner.count_label.set_label("Replacing on disk…");
                 h(
                     query,
@@ -692,7 +688,10 @@ impl FindBar {
         // replace — from either the find or the replace field.
         for (entry, in_replace) in [
             (self.inner.find_entry.clone().upcast::<gtk::Widget>(), false),
-            (self.inner.replace_entry.clone().upcast::<gtk::Widget>(), true),
+            (
+                self.inner.replace_entry.clone().upcast::<gtk::Widget>(),
+                true,
+            ),
         ] {
             let keys = gtk::EventControllerKey::new();
             keys.set_propagation_phase(gtk::PropagationPhase::Capture);

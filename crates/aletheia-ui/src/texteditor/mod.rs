@@ -359,9 +359,13 @@ impl TextEditorWindow {
         };
         if doc.is_viewing() {
             if let Some(p) = doc.preview() {
-                self.inner
-                    .find_bar
-                    .set_target(p.md.buffer(), &p.view, &p.match_tag, &p.active_tag, false);
+                self.inner.find_bar.set_target(
+                    p.md.buffer(),
+                    &p.view,
+                    &p.match_tag,
+                    &p.active_tag,
+                    false,
+                );
                 self.inner.find_bar.set_deferred_replace(false);
                 return;
             }
@@ -493,7 +497,7 @@ impl TextEditorWindow {
         let Some(doc) = self.active_doc() else {
             return false;
         };
-        let in_doc = gtk::prelude::GtkWindowExt::focus(&self.inner.window).map_or(false, |w| {
+        let in_doc = gtk::prelude::GtkWindowExt::focus(&self.inner.window).is_some_and(|w| {
             w.is_ancestor(&doc.widget) || w == *doc.widget.upcast_ref::<gtk::Widget>()
         });
         in_doc && doc.disk_undo_ready(redo)
@@ -699,9 +703,7 @@ impl TextEditorWindow {
                     }
                 }
                 // Markdown: rendered view <-> coloured source.
-                Key::e | Key::E
-                    if ctrl && this.active_doc().map_or(false, |d| d.is_markdown()) =>
-                {
+                Key::e | Key::E if ctrl && this.active_doc().is_some_and(|d| d.is_markdown()) => {
                     if let Some(d) = this.active_doc() {
                         d.toggle_mode();
                         d.focus();
@@ -729,7 +731,7 @@ impl TextEditorWindow {
                 Key::Escape
                     if this
                         .active_doc()
-                        .map_or(false, |d| d.is_markdown() && !d.is_viewing() && !d.is_loading()) =>
+                        .is_some_and(|d| d.is_markdown() && !d.is_viewing() && !d.is_loading()) =>
                 {
                     if let Some(d) = this.active_doc() {
                         d.set_view_wanted(true);
@@ -740,7 +742,7 @@ impl TextEditorWindow {
                 // Rendered view: Home/End jump to the top/bottom of the document.
                 Key::Home | Key::End
                     if !inner.find_bar.is_open()
-                        && this.active_doc().map_or(false, |d| d.is_viewing()) =>
+                        && this.active_doc().is_some_and(|d| d.is_viewing()) =>
                 {
                     if let Some(d) = this.active_doc() {
                         d.jump_to_edge(key == Key::End);

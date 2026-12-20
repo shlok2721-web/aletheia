@@ -589,9 +589,9 @@ impl Doc {
         let was_viewing = self.viewing.get();
         if show_view {
             if self.preview_stale.replace(false) {
-                let text = self
-                    .buffer
-                    .text(&self.buffer.start_iter(), &self.buffer.end_iter(), false);
+                let text =
+                    self.buffer
+                        .text(&self.buffer.start_iter(), &self.buffer.end_iter(), false);
                 let frac = self.top_fraction();
                 if self.preview_rendered.replace(true) {
                     p.md.render_at(&text, frac);
@@ -658,7 +658,8 @@ impl Doc {
             Err(e) => return self.fail(format!("Could not open {}: {e}", self.path.display())),
         };
         let mut reader = BufReader::new(file);
-        let (first, eof) = match bigfile::read_first_chunk(&mut reader, bigfile::FIRST_CHUNK_BYTES) {
+        let (first, eof) = match bigfile::read_first_chunk(&mut reader, bigfile::FIRST_CHUNK_BYTES)
+        {
             Ok(r) => r,
             Err(e) => return self.fail(format!("Could not read {}: {e}", self.path.display())),
         };
@@ -1122,7 +1123,10 @@ impl Doc {
         self.replacing.set(true);
         let path = self.path.clone();
         let tmp = sibling(&path, "aletheia-replace");
-        let total = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0).max(1);
+        let total = std::fs::metadata(&path)
+            .map(|m| m.len())
+            .unwrap_or(0)
+            .max(1);
         let progress = Arc::new(AtomicU64::new(0));
         let (tx, rx) = mpsc::channel::<io::Result<usize>>();
         {
@@ -1222,9 +1226,8 @@ impl Doc {
         };
         let swap = sibling(&self.path, "aletheia-swap");
         let moved = std::fs::rename(&self.path, &swap).and_then(|_| {
-            std::fs::rename(&backup, &self.path).map_err(|e| {
+            std::fs::rename(&backup, &self.path).inspect_err(|_e| {
                 let _ = std::fs::rename(&swap, &self.path);
-                e
             })
         });
         if let Err(e) = moved {
@@ -1310,6 +1313,13 @@ fn drain_available<T>(rx: &Receiver<T>, out: &mut Vec<T>) -> Result<(), TryRecvE
     }
 }
 
+fn read_at(f: &mut File, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+    f.seek(SeekFrom::Start(offset))?;
+    let mut buf = vec![0u8; len];
+    f.read_exact(&mut buf)?;
+    Ok(buf)
+}
+
 #[cfg(test)]
 mod tests {
     use super::drain_available;
@@ -1343,11 +1353,4 @@ mod tests {
 
         assert!(drain_available(&rx, &mut messages).is_err());
     }
-}
-
-fn read_at(f: &mut File, offset: u64, len: usize) -> io::Result<Vec<u8>> {
-    f.seek(SeekFrom::Start(offset))?;
-    let mut buf = vec![0u8; len];
-    f.read_exact(&mut buf)?;
-    Ok(buf)
 }

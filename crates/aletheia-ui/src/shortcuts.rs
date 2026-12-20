@@ -109,7 +109,10 @@ pub const GROUPS: &[Group] = &[
             s("Markdown: back to rendered view", &["Esc"]),
             s("Go to line or percentage", &["Ctrl G"]),
             s("Find / find and replace", &["Ctrl F", "Ctrl H"]),
-            s("Replace current / replace all (in the replace field)", &["Enter", "Ctrl Enter"]),
+            s(
+                "Replace current / replace all (in the replace field)",
+                &["Enter", "Ctrl Enter"],
+            ),
             s("Toggle fullscreen", &["F11"]),
         ],
     },

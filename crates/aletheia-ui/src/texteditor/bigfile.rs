@@ -417,10 +417,7 @@ mod tests {
             chunks.iter().map(|chunk| chunk.len).sum::<usize>(),
             data.len()
         );
-        assert_eq!(
-            chunks.iter().map(|chunk| chunk.newlines).sum::<usize>(),
-            3
-        );
+        assert_eq!(chunks.iter().map(|chunk| chunk.newlines).sum::<usize>(), 3);
         assert_eq!(chunks.first().unwrap().first_line, 9);
         assert_eq!(chunks.last().unwrap().first_line, 12);
     }
@@ -516,7 +513,10 @@ mod tests {
         for (i, chunk) in (0..index.len()).map(|i| (i, index.get(i).unwrap())) {
             assert_eq!(index.chunk_for_line(chunk.first_line), i);
             if i + 1 < index.len() {
-                assert_eq!(index.chunk_for_line(chunk.first_line + chunk.newlines), i + 1);
+                assert_eq!(
+                    index.chunk_for_line(chunk.first_line + chunk.newlines),
+                    i + 1
+                );
             }
         }
     }

@@ -255,7 +255,11 @@ mod tests {
             while let Some(i) = rest.find("<!--") {
                 let after = &rest[i + 4..];
                 let j = after.find("-->").expect("unterminated comment");
-                assert!(!after[..j].contains("--"), "double hyphen in comment: {}", &after[..j]);
+                assert!(
+                    !after[..j].contains("--"),
+                    "double hyphen in comment: {}",
+                    &after[..j]
+                );
                 rest = &after[j + 3..];
             }
         }
