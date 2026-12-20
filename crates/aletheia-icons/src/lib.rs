@@ -1,7 +1,7 @@
 //! # aletheia-icons
 //!
-//! Embeds the Helix icon pack supplied for this project (51 monochrome
-//! SVGs in `assets/icons/svg/`, 50 of them with an accent-colored
+//! Embeds the Helix icon pack supplied for this project (52 monochrome
+//! SVGs in `assets/icons/svg/`, 51 of them with an accent-colored
 //! (`#E8744A`-ish orange) counterpart in `assets/icons/svg-accent/`) as a
 //! compiled [GResource](https://docs.gtk.org/gio/struct.Resource.html)
 //! bundle baked into the binary, and exposes a typed [`IconName`] so
@@ -195,6 +195,6 @@ mod tests {
         use std::collections::HashSet;
         let set: HashSet<_> = IconName::ALL.iter().collect();
         assert_eq!(set.len(), IconName::ALL.len());
-        assert_eq!(IconName::ALL.len(), 51);
+        assert_eq!(IconName::ALL.len(), 52);
     }
 }

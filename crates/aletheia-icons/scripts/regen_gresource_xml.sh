@@ -4,7 +4,7 @@
 # Run this after adding/removing/renaming an icon file, then update the
 # `icon_enum!` macro invocation in src/lib.rs to match (there's a unit
 # test, `all_contains_every_variant_exactly_once`, that pins the current
-# count at 51 — bump it when you change the icon set, and it's worth
+# count at 52 — bump it when you change the icon set, and it's worth
 # adding a small `#[cfg(test)]` check that walks assets/icons/svg and
 # diffs file stems against IconName::ALL, mirroring the CI-less version of
 # that check already done by hand when this crate was first written).
