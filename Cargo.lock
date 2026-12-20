@@ -116,6 +116,7 @@ dependencies = [
  "gtk4",
  "log",
  "pango",
+ "regex",
  "serde",
  "serde_json",
  "zeroize",

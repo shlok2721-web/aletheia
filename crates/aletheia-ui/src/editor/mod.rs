@@ -18,7 +18,9 @@ pub use toolbar::{Action, Toolbar};
 
 use crate::config::TextAlign;
 use crate::state::{SharedState, ViewMode};
-use crate::widgets::{add_search_tags, danger_menu_item, menu_heading, menu_item, FindBar, IconButton};
+use crate::widgets::{
+    add_search_tags, danger_menu_item, menu_heading, menu_item, FindBar, IconButton,
+};
 use aletheia_core::{NoteId, TagId};
 use aletheia_icons::IconName;
 use aletheia_render_gtk::{MarkdownBuffer, Theme};

@@ -221,9 +221,7 @@ impl FindBar {
             active_tag: active_tag.clone(),
             editable,
         });
-        self.inner
-            .replace_row
-            .set_sensitive(editable);
+        self.inner.replace_row.set_sensitive(editable);
         if self.is_open() {
             self.refresh();
         }
@@ -305,7 +303,11 @@ impl FindBar {
         };
         let text = target
             .buffer
-            .text(&target.buffer.start_iter(), &target.buffer.end_iter(), false)
+            .text(
+                &target.buffer.start_iter(),
+                &target.buffer.end_iter(),
+                false,
+            )
             .to_string();
         match search::find_matches(&text, &query, &self.options()) {
             Ok(matches) => {
@@ -318,9 +320,11 @@ impl FindBar {
                 self.inner.matches.replace(matches);
                 self.inner.active.set(0);
                 if empty {
-                    self.inner
-                        .count_label
-                        .set_label(if query.is_empty() { "" } else { "0 matches" });
+                    self.inner.count_label.set_label(if query.is_empty() {
+                        ""
+                    } else {
+                        "0 matches"
+                    });
                 } else {
                     self.focus_match(0);
                 }
@@ -341,11 +345,15 @@ impl FindBar {
         };
         let all_start = target.buffer.start_iter();
         let all_end = target.buffer.end_iter();
-        target.buffer.remove_tag(&target.active_tag, &all_start, &all_end);
+        target
+            .buffer
+            .remove_tag(&target.active_tag, &all_start, &all_end);
         let mut start = target.buffer.iter_at_offset(s);
         let end = target.buffer.iter_at_offset(e);
         target.buffer.apply_tag(&target.active_tag, &start, &end);
-        target.view.scroll_to_iter(&mut start, 0.15, false, 0.0, 0.0);
+        target
+            .view
+            .scroll_to_iter(&mut start, 0.15, false, 0.0, 0.0);
         let total = self.inner.matches.borrow().len();
         self.inner
             .count_label
@@ -427,7 +435,9 @@ impl FindBar {
 
     fn wire(&self) {
         let this = self.clone();
-        self.inner.find_entry.connect_search_changed(move |_| this.refresh());
+        self.inner
+            .find_entry
+            .connect_search_changed(move |_| this.refresh());
 
         for toggle in [
             &self.inner.case_btn,
@@ -441,11 +451,15 @@ impl FindBar {
 
         {
             let this = self.clone();
-            self.inner.prev_btn.connect_clicked(move |_| this.navigate(-1));
+            self.inner
+                .prev_btn
+                .connect_clicked(move |_| this.navigate(-1));
         }
         {
             let this = self.clone();
-            self.inner.next_btn.connect_clicked(move |_| this.navigate(1));
+            self.inner
+                .next_btn
+                .connect_clicked(move |_| this.navigate(1));
         }
         {
             let this = self.clone();
@@ -459,7 +473,9 @@ impl FindBar {
         }
         {
             let this = self.clone();
-            self.inner.replace_btn.connect_clicked(move |_| this.replace_current());
+            self.inner
+                .replace_btn
+                .connect_clicked(move |_| this.replace_current());
         }
         {
             let this = self.clone();

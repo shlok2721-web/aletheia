@@ -148,7 +148,11 @@ mod tests {
         let matches = find_matches(text, "hello", &opts).unwrap();
         assert_eq!(matches.len(), 1);
         let (s, e) = matches[0];
-        let found: String = text.chars().skip(s as usize).take((e - s) as usize).collect();
+        let found: String = text
+            .chars()
+            .skip(s as usize)
+            .take((e - s) as usize)
+            .collect();
         assert_eq!(found.to_lowercase(), "hello");
     }
 

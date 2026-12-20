@@ -189,8 +189,11 @@ pub fn open_file(app: &gtk::Application, file: &gio::File) {
             body.clone(),
             find_bar.clone(),
         );
-        let (preview_view, preview_match_tag, preview_active_tag) =
-            (view.clone(), preview_match_tag.clone(), preview_active_tag.clone());
+        let (preview_view, preview_match_tag, preview_active_tag) = (
+            view.clone(),
+            preview_match_tag.clone(),
+            preview_active_tag.clone(),
+        );
         let (source_view, source_buffer, source_match_tag, source_active_tag) = (
             source.clone(),
             source_buffer.clone(),

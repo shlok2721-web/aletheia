@@ -230,7 +230,6 @@ impl Core {
         }
     }
 
-
     /// Attach the TextView that displays this buffer. Child widgets such as
     /// grids and pictures are inserted at anchors owned by this buffer.
     pub fn set_view(&self, view: &gtk::TextView) {
@@ -551,11 +550,7 @@ impl Core {
         }
         let blocks = self.cur_blocks.borrow().clone();
         let remaining = self.done.get() < blocks.len();
-        let visible = self
-            .view
-            .borrow()
-            .as_ref()
-            .map_or(true, |v| v.is_mapped());
+        let visible = self.view.borrow().as_ref().map_or(true, |v| v.is_mapped());
         if !visible && (remaining || self.goal.get().is_some()) {
             // Hidden (e.g. editing): don't burn CPU, just check back later.
             self.schedule(gen, Pace::Poll);
@@ -1362,13 +1357,15 @@ impl Core {
         rule.set_halign(gtk::Align::Start);
         rule.set_size_request(self.current_avail(), -1);
         let weak = rule.downgrade();
-        self.fit_hooks.borrow_mut().push(Rc::new(move |avail| match weak.upgrade() {
-            Some(rule) => {
-                rule.set_size_request(avail, -1);
-                true
-            }
-            None => false,
-        }));
+        self.fit_hooks
+            .borrow_mut()
+            .push(Rc::new(move |avail| match weak.upgrade() {
+                Some(rule) => {
+                    rule.set_size_request(avail, -1);
+                    true
+                }
+                None => false,
+            }));
         rule
     }
 }
