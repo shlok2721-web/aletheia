@@ -9,11 +9,13 @@
 //! convert it to a proper `gtk::glib::subclass` widget — see `icon_button.rs`
 //! for the most likely first candidate, and HANDOFF.md.
 
+mod find_bar;
 mod icon_button;
 mod menu;
 mod prompt;
 mod version_badge;
 
+pub use find_bar::{add_search_tags, FindBar};
 pub use icon_button::IconButton;
 pub use menu::{danger_menu_item, menu_heading, menu_item, menu_separator};
 pub use prompt::{confirm, prompt_text};

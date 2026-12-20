@@ -64,6 +64,10 @@ once_cell         = { version = "1" }
 log               = { version = "0.4" }
 env_logger        = { version = "0.11" }
 unicode-segmentation = { version = "1" }
+# Regex-mode matching for every find/replace bar in the app (see
+# `aletheia-ui/src/search.rs`) — the only one of these "declared but
+# unused" workspace deps that's actually pulled in right now.
+regex             = { version = "1" }
 
 # Internal crates (path deps, versioned together as the workspace version)
 aletheia-core        = { path = "crates/aletheia-core" }

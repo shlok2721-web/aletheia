@@ -15,6 +15,9 @@
 //!   controls, "+ New Note").
 //! - [`sidebar`] — notebook tree (leftmost column).
 //! - [`notelist`] — note list for the selected notebook (middle column).
+//! - [`search`] — the pure find/replace matching engine (case/whole
+//!   word/regex/"any") shared by every find bar in the app; see
+//!   `widgets::FindBar` for the GTK widget built on top of it.
 //! - [`editor`] — title/breadcrumb/body/toolbar (right column, the most
 //!   intricate panel).
 //! - [`shortcuts`] — the Settings → Keyboard shortcuts page and its data.
@@ -40,6 +43,7 @@ pub mod config;
 pub mod editor;
 pub mod mdfile;
 pub mod notelist;
+pub mod search;
 pub mod settings;
 pub mod shortcuts;
 pub mod sidebar;

@@ -1,18 +1,33 @@
 //! [`MarkdownBuffer`] — owns a `GtkTextBuffer` and (re)populates it from an
 //! `aletheia_markdown::Block` tree.
 //!
-//! ## Rendering strategy: full re-render, not incremental diffing
-//! [`MarkdownBuffer::render`] clears the whole buffer and re-inserts
-//! everything on every call. For a notes app (documents of a few hundred
-//! to a few thousand words, typical edit = a handful of keystrokes between
-//! renders if "View Mode" is live, or one render per mode-switch if it's
-//! not) this is fast enough that incremental diffing would be premature
-//! complexity — a few thousand `insert_with_tags` calls is sub-millisecond
-//! work for GTK. If profiling on real hardware ever shows this as a
-//! bottleneck for very large documents, the fix is to diff the *block
-//! list* (most edits only change one block) and only touch the affected
-//! `TextIter` range, not to rewrite this module from scratch — see
-//! HANDOFF.md.
+//! ## Rendering strategy: progressive, viewport-first, prefix-reusing
+//! [`MarkdownBuffer::render`] no longer blocks until the whole note is laid
+//! out. It works in three layers, all aimed at keeping the UI responsive when
+//! flipping between Edit and View on big notes, on slow CPUs and with little RAM:
+//!
+//! 1. **Unchanged text is free.** The source is hashed; if it equals what is
+//!    already rendered (the common "Edit → View → Edit → View" flip), nothing
+//!    is touched.
+//! 2. **Prefix reuse.** The new block list is diffed against the old one; the
+//!    longest identical run of leading blocks (and their tables, images and
+//!    link tags) stays in the buffer, only the rest is dropped and rebuilt.
+//!    Scroll position survives untouched when the viewport is inside the
+//!    reused prefix.
+//! 3. **Viewport first, rest in the background.** The first slice, sized to
+//!    roughly one screenful (and capped by a hard time budget), is inserted
+//!    synchronously so something correct is on screen immediately. The
+//!    remaining top-level blocks are inserted by a self-pacing job: *urgent*
+//!    slices (a few ms per frame) while the reader is within ~2.5 screens of
+//!    the end of what exists, a trickle (a couple of ms every 16 ms) while
+//!    they are far from it, and a slow poll while the view is hidden. A new
+//!    `render*` call supersedes the running job instantly.
+//!
+//! Scroll targets are *goals* ([`Goal`]) that are retried as content arrives:
+//! either a pixel value (restore the previous scroll) or a block (show the
+//! region the user was looking at in the other mode — see
+//! [`MarkdownBuffer::render_at`]). While a block goal is pending the view is
+//! faded out so nobody sees the jump.
 //!
 //! Tables and images are embedded as native GTK widgets at text-buffer child
 //! anchors. Image loading is asynchronous through GIO, and images can be
@@ -34,12 +49,14 @@ use std::path::Path;
 use std::rc::Rc;
 
 type ImageResizeHandler = Rc<dyn Fn(String, String, u32, i32)>;
-type FitHook = Rc<dyn Fn(i32)>;
+/// Returns `false` once the widget it fits has been destroyed, so the hook
+/// list can be pruned.
+type FitHook = Rc<dyn Fn(i32) -> bool>;
 type FitHooks = Rc<RefCell<Vec<FitHook>>>;
 type PlaceCallback = Rc<dyn Fn()>;
 type PlaceSlot = Rc<RefCell<Option<PlaceCallback>>>;
 
-pub struct MarkdownBuffer {
+struct Core {
     buffer: TextBuffer,
     tag_table: TextTagTable,
     /// Maps a per-link tag name (`al-link-href-{n}`) to its target URL.
@@ -60,9 +77,132 @@ pub struct MarkdownBuffer {
     /// re-render (mode switch, autosave) keeps them for this session.
     col_memory: Rc<RefCell<HashMap<u64, Vec<i32>>>>,
     table_counter: Cell<usize>,
+
+    // --- progressive rendering state ------------------------------------
+    /// Bumped by every `render*` call; a pump scheduled for an older
+    /// generation silently dies.
+    gen: Cell<u64>,
+    /// A document has been requested at least once (so the caches below mean something).
+    has_doc: Cell<bool>,
+    src_hash: Cell<u64>,
+    /// Full block list of the latest request (rendered or not).
+    cur_blocks: RefCell<Rc<Vec<Block>>>,
+    /// How many leading top-level blocks are in the buffer.
+    done: Cell<usize>,
+    /// One entry per rendered top-level block.
+    starts: RefCell<Vec<BlockStart>>,
+    goal: Cell<Option<Goal>>,
+    goal_tries: Cell<u32>,
+    last_set: Cell<f64>,
+    on_complete: RefCell<Option<Rc<dyn Fn()>>>,
+}
+
+/// Where the buffer / counters stood just before a top-level block was
+/// emitted — enough to truncate back to that point.
+#[derive(Clone, Copy)]
+struct BlockStart {
+    offset: i32,
+    tables: usize,
+    links: u64,
+}
+
+#[derive(Clone, Copy)]
+enum Goal {
+    /// Restore this vertical scroll value.
+    Px(f64),
+    /// Scroll so this top-level block is at the top of the view.
+    Block(usize),
+}
+
+#[derive(Clone, Copy)]
+enum Pace {
+    Now,
+    Relaxed,
+    Poll,
+}
+
+/// Hard cap for the synchronous first slice (µs).
+const FIRST_SLICE_US: i64 = 12_000;
+/// Per-frame budget while the reader is close to the end of the content.
+const URGENT_SLICE_US: i64 = 8_000;
+/// Per-tick budget for background trickle rendering.
+const RELAXED_SLICE_US: i64 = 2_500;
+/// Settle attempts for a pixel scroll goal once everything is rendered.
+const GOAL_SETTLE_TRIES: u32 = 12;
+
+/// Public handle. Cheap to keep around; all state lives in a shared [`Core`]
+/// so background slices can reach it through a weak reference.
+pub struct MarkdownBuffer {
+    core: Rc<Core>,
 }
 
 impl MarkdownBuffer {
+    pub fn new(theme: crate::theme::Theme) -> Self {
+        Self {
+            core: Rc::new(Core::new(theme)),
+        }
+    }
+
+    /// The underlying buffer, for attaching to a `gtk::TextView` (see
+    /// `aletheia-ui::editor`).
+    pub fn buffer(&self) -> &TextBuffer {
+        &self.core.buffer
+    }
+
+    /// Attach the TextView that displays this buffer. Child widgets such as
+    /// grids and pictures are inserted at anchors owned by this buffer.
+    pub fn set_view(&self, view: &gtk::TextView) {
+        self.core.set_view(view);
+    }
+
+    /// Called when a user drags an image's resize grip. The UI layer writes
+    /// the new width back into the source Markdown and autosaves it.
+    pub fn set_image_resize_handler(&self, handler: impl Fn(String, String, u32, i32) + 'static) {
+        self.core.set_image_resize_handler(handler);
+    }
+
+    /// Choose how headings and body text are aligned (see `Core::set_alignment`).
+    pub fn set_alignment(&self, heading: gtk::Justification, body: gtk::Justification) {
+        self.core.set_alignment(heading, body);
+    }
+
+    /// Re-render from `source`, keeping the current scroll position.
+    pub fn render(&self, source: &str) {
+        self.core.render_impl(source, None, false);
+    }
+
+    /// Like [`render`](Self::render), but show the region at `top_fraction`
+    /// (0.0 = start, 1.0 = end, measured in text) at the top of the view —
+    /// used to land on what the reader was looking at in the other mode.
+    /// `None` keeps the current scroll position.
+    pub fn render_at(&self, source: &str, top_fraction: Option<f64>) {
+        self.core.render_impl(source, top_fraction, false);
+    }
+
+    /// Render a *different document* (another note): previous state is
+    /// discarded and the view starts at the top, or at `top_fraction`.
+    pub fn render_new(&self, source: &str, top_fraction: Option<f64>) {
+        self.core.render_impl(source, top_fraction, true);
+    }
+
+    /// `f` runs when a background render job finishes (not for renders that
+    /// completed synchronously inside `render*`). The UI uses it to refresh
+    /// find-in-note results, which can only see rendered text.
+    pub fn connect_render_complete(&self, f: impl Fn() + 'static) {
+        *self.core.on_complete.borrow_mut() = Some(Rc::new(f));
+    }
+
+    /// Every block of the latest request is in the buffer.
+    pub fn is_render_complete(&self) -> bool {
+        self.core.done.get() >= self.core.cur_blocks.borrow().len()
+    }
+
+    /// Given an iterator position, return the link href active there, if any.
+    pub fn href_at_iter(&self, iter: &TextIter) -> Option<String> {
+        self.core.href_at_iter(iter)
+    }
+}
+impl Core {
     pub fn new(theme: crate::theme::Theme) -> Self {
         let tag_table = crate::tags::build_tag_table(&theme);
         let buffer = TextBuffer::new(Some(&tag_table));
@@ -77,14 +217,19 @@ impl MarkdownBuffer {
             last_avail: Rc::new(Cell::new(-1)),
             col_memory: Rc::default(),
             table_counter: Cell::new(0),
+            gen: Cell::new(0),
+            has_doc: Cell::new(false),
+            src_hash: Cell::new(0),
+            cur_blocks: RefCell::new(Rc::new(Vec::new())),
+            done: Cell::new(0),
+            starts: RefCell::new(Vec::new()),
+            goal: Cell::new(None),
+            goal_tries: Cell::new(0),
+            last_set: Cell::new(0.0),
+            on_complete: RefCell::new(None),
         }
     }
 
-    /// The underlying buffer, for attaching to a `gtk::TextView` (see
-    /// `aletheia-ui::editor`).
-    pub fn buffer(&self) -> &TextBuffer {
-        &self.buffer
-    }
 
     /// Attach the TextView that displays this buffer. Child widgets such as
     /// grids and pictures are inserted at anchors owned by this buffer.
@@ -101,9 +246,17 @@ impl MarkdownBuffer {
             let avail = Self::avail_for(v);
             if avail > 0 && avail != last.get() {
                 last.set(avail);
-                let hooks: Vec<_> = hooks.borrow().clone();
-                for hook in hooks {
-                    hook(avail);
+                let snapshot: Vec<FitHook> = hooks.borrow().clone();
+                let alive: Vec<bool> = snapshot.iter().map(|hook| hook(avail)).collect();
+                if alive.iter().any(|a| !a) {
+                    // Hooks run synchronously and never push new ones, so
+                    // `alive` lines up with the list one-to-one.
+                    let mut i = 0;
+                    hooks.borrow_mut().retain(|_| {
+                        let keep = alive.get(i).copied().unwrap_or(true);
+                        i += 1;
+                        keep
+                    });
                 }
             }
             glib::ControlFlow::Continue
@@ -167,54 +320,336 @@ impl MarkdownBuffer {
         set(names::BLOCKQUOTE, block);
     }
 
-    /// Re-render this buffer's contents from `source` (raw Markdown).
-    /// Parsing (`aletheia_markdown::parse_document`) happens inside this
-    /// call so callers never need to depend on `aletheia-markdown`
-    /// directly just to show a note.
-    ///
-    /// Scroll position is preserved across the rebuild below (see
-    /// `current_scroll` / restore at the end): `self.buffer.set_text("")`
-    /// briefly collapses the view's content to nothing, and GTK clamps the
-    /// `ScrolledWindow`'s vertical adjustment down with it. Without
-    /// restoring it, anything that re-renders a note already on screen —
-    /// most commonly, releasing an inline image's resize grip, which
-    /// rewrites the Markdown source and triggers a re-render on the next
-    /// autosave — would throw the reader back to the top of the note.
-    pub fn render(&self, source: &str) {
-        let blocks = aletheia_markdown::parse_document(source);
-        let scroll = self.current_scroll();
-        self.buffer.set_text("");
-        self.link_targets.borrow_mut().clear();
-        *self.next_link_id.borrow_mut() = 0;
-        // Old widgets were destroyed with their anchors; drop their hooks.
-        self.fit_hooks.borrow_mut().clear();
-        self.last_avail.set(-1);
-        self.table_counter.set(0);
-        let mut iter = self.buffer.end_iter();
-        let body = get(&self.tag_table, names::BODY);
-        self.render_blocks(&blocks, &mut iter, &[body], 0);
-        self.restore_scroll(scroll);
+    // --- Progressive rendering engine -------------------------------------
+
+    /// Entry point behind every public `render*`. See the module docs for
+    /// the strategy; in short: skip if unchanged, reuse the identical block
+    /// prefix, render one screenful now, pump the rest in the background.
+    fn render_impl(self: &Rc<Self>, source: &str, hint: Option<f64>, fresh: bool) {
+        // A new request always supersedes whatever was running.
+        let gen = self.gen.get().wrapping_add(1);
+        self.gen.set(gen);
+        self.reveal();
+
+        let hash = hash_str(source);
+        if self.has_doc.get() && hash == self.src_hash.get() {
+            // Same text as what is (being) rendered: nothing to rebuild.
+            // (Even for "a new document": re-opening the same text just
+            // goes back to the top.)
+            let hint = if fresh { hint.or(Some(0.0)) } else { hint };
+            if let Some(f) = hint {
+                let blocks = self.cur_blocks.borrow().clone();
+                self.set_goal(Some(Goal::Block(block_at_fraction(&blocks, f))));
+                self.apply_goal();
+            }
+            if !self.is_done() || self.goal.get().is_some() {
+                self.schedule(gen, Pace::Now);
+            }
+            return;
+        }
+
+        let blocks = Rc::new(aletheia_markdown::parse_document(source));
+        let scroll = if fresh {
+            None
+        } else {
+            self.current_scroll().map(|(_, v)| v).filter(|v| *v > 0.5)
+        };
+
+        let reuse = if fresh || !self.has_doc.get() {
+            0
+        } else {
+            common_prefix(&self.cur_blocks.borrow(), &blocks).min(self.done.get())
+        };
+        self.truncate_to(reuse);
+        *self.cur_blocks.borrow_mut() = blocks.clone();
+        self.src_hash.set(hash);
+        self.has_doc.set(true);
+
+        let goal = match hint {
+            Some(f) => Some(Goal::Block(block_at_fraction(&blocks, f))),
+            None => scroll.map(Goal::Px),
+        };
+        self.set_goal(goal);
+
+        // Viewport first: one screenful (or the time cap, whichever is first).
+        // When we must reach a deep block anyway, don't bother sizing to the
+        // screen — just spend the time cap and let urgent slices continue.
+        let target = if matches!(goal, Some(Goal::Block(i)) if i > 0) {
+            0
+        } else {
+            self.viewport_weight()
+        };
+        self.render_slice(&blocks, FIRST_SLICE_US, target);
+        self.apply_goal();
+
+        let complete = self.is_done();
+        if complete && self.goal.get().is_none() {
+            self.reveal();
+            return;
+        }
+        if matches!(self.goal.get(), Some(Goal::Block(i)) if i > 0) {
+            // The jump to the target region is still pending: hide the view
+            // so the reader never sees the top of the note flash by.
+            if let Some(v) = self.view.borrow().as_ref() {
+                v.set_opacity(0.0);
+            }
+        }
+        self.schedule(gen, if complete { Pace::Relaxed } else { Pace::Now });
     }
 
-    /// Current vertical scroll value of the attached view, if any (see
-    /// `render`'s doc comment for why this is saved/restored).
+    fn is_done(&self) -> bool {
+        self.done.get() >= self.cur_blocks.borrow().len()
+    }
+
+    fn set_goal(&self, goal: Option<Goal>) {
+        self.goal.set(goal);
+        self.goal_tries.set(0);
+    }
+
+    /// Un-fade the view (see the block-goal handling in `render_impl`).
+    fn reveal(&self) {
+        if let Some(v) = self.view.borrow().as_ref() {
+            if v.opacity() < 1.0 {
+                v.set_opacity(1.0);
+            }
+        }
+    }
+
+    /// Drop everything from top-level block `reuse` onwards (`0` = reset to
+    /// an empty document), including child widgets, link tags and counters.
+    fn truncate_to(&self, reuse: usize) {
+        if reuse == 0 {
+            self.buffer.set_text("");
+            let stale: Vec<String> = self.link_targets.borrow().keys().cloned().collect();
+            for name in stale {
+                if let Some(tag) = self.tag_table.lookup(&name) {
+                    self.tag_table.remove(&tag);
+                }
+            }
+            self.link_targets.borrow_mut().clear();
+            *self.next_link_id.borrow_mut() = 0;
+            // Old widgets were destroyed with their anchors; drop their hooks.
+            self.fit_hooks.borrow_mut().clear();
+            self.last_avail.set(-1);
+            self.table_counter.set(0);
+            self.starts.borrow_mut().clear();
+            self.done.set(0);
+            return;
+        }
+        if reuse >= self.done.get() {
+            return;
+        }
+        let st = self.starts.borrow()[reuse];
+        let mut start = self.buffer.iter_at_offset(st.offset);
+        let mut end = self.buffer.end_iter();
+        self.buffer.delete(&mut start, &mut end);
+
+        let upto = *self.next_link_id.borrow();
+        {
+            let mut targets = self.link_targets.borrow_mut();
+            for id in st.links..upto {
+                let name = format!("al-link-href-{id}");
+                targets.remove(&name);
+                if let Some(tag) = self.tag_table.lookup(&name) {
+                    self.tag_table.remove(&tag);
+                }
+            }
+        }
+        *self.next_link_id.borrow_mut() = st.links;
+        self.table_counter.set(st.tables);
+        self.starts.borrow_mut().truncate(reuse);
+        self.done.set(reuse);
+    }
+
+    /// Append top-level blocks from `done` onwards until `budget_us` has
+    /// elapsed, or (when `target_weight > 0`) roughly that much text has been
+    /// emitted — whichever comes first. Always emits at least one block.
+    fn render_slice(&self, blocks: &[Block], budget_us: i64, target_weight: usize) {
+        let t0 = glib::monotonic_time();
+        let body = get(&self.tag_table, names::BODY);
+        let ctx = [body];
+        let mut weight = 0usize;
+        let mut done = self.done.get();
+        while done < blocks.len() {
+            self.starts.borrow_mut().push(BlockStart {
+                offset: self.buffer.char_count(),
+                tables: self.table_counter.get(),
+                links: *self.next_link_id.borrow(),
+            });
+            let mut iter = self.buffer.end_iter();
+            if done > 0 {
+                self.insert_block_gap(&mut iter, &ctx);
+            }
+            self.render_block(&blocks[done], &mut iter, &ctx, 0);
+            weight += block_weight(&blocks[done]);
+            done += 1;
+            self.done.set(done);
+            if (target_weight > 0 && weight >= target_weight)
+                || glib::monotonic_time() - t0 >= budget_us
+            {
+                break;
+            }
+        }
+    }
+
+    /// About one screenful of text, in the same units as [`block_weight`]
+    /// (with ~50 % headroom so a short scroll right after never stalls).
+    fn viewport_weight(&self) -> usize {
+        let (h, w) = match self.view.borrow().as_ref() {
+            Some(v) if v.height() > 50 => (v.height(), v.width()),
+            _ => (900, 760),
+        };
+        let lines = (h / 22).max(10) as usize;
+        let cols = (w / 8).clamp(40, 200) as usize;
+        lines * cols * 3 / 2
+    }
+
+    /// Screens of rendered content below the reader, if the view is laid out.
+    fn ahead_pages(&self) -> Option<f64> {
+        let adj = self.view.borrow().as_ref()?.vadjustment()?;
+        let page = adj.page_size();
+        if page <= 1.0 {
+            return None;
+        }
+        Some((adj.upper() - adj.value() - page) / page)
+    }
+
+    /// Should the next slice hurry? Yes while a scroll goal is pending or the
+    /// reader is within ~2.5 screens of the end of what exists.
+    fn is_urgent(&self) -> bool {
+        if self.goal.get().is_some() {
+            return true;
+        }
+        self.ahead_pages().map_or(true, |a| a < 2.5)
+    }
+
+    fn schedule(self: &Rc<Self>, gen: u64, pace: Pace) {
+        let weak = Rc::downgrade(self);
+        let run = move || {
+            if let Some(core) = weak.upgrade() {
+                core.pump(gen);
+            }
+        };
+        match pace {
+            Pace::Now => {
+                glib::idle_add_local_once(run);
+            }
+            Pace::Relaxed => {
+                glib::timeout_add_local_once(std::time::Duration::from_millis(16), run);
+            }
+            Pace::Poll => {
+                glib::timeout_add_local_once(std::time::Duration::from_millis(250), run);
+            }
+        }
+    }
+
+    /// One background step: render a time-boxed slice, chase the scroll goal,
+    /// then reschedule at the pace the reader's position calls for.
+    fn pump(self: &Rc<Self>, gen: u64) {
+        if gen != self.gen.get() {
+            return;
+        }
+        let blocks = self.cur_blocks.borrow().clone();
+        let remaining = self.done.get() < blocks.len();
+        let visible = self
+            .view
+            .borrow()
+            .as_ref()
+            .map_or(true, |v| v.is_mapped());
+        if !visible && (remaining || self.goal.get().is_some()) {
+            // Hidden (e.g. editing): don't burn CPU, just check back later.
+            self.schedule(gen, Pace::Poll);
+            return;
+        }
+        if remaining {
+            let budget = if self.is_urgent() {
+                URGENT_SLICE_US
+            } else {
+                RELAXED_SLICE_US
+            };
+            self.render_slice(&blocks, budget, 0);
+        }
+        self.apply_goal();
+
+        let complete = self.done.get() >= blocks.len();
+        if complete && self.goal.get().is_none() {
+            self.reveal();
+            let cb = self.on_complete.borrow().clone();
+            if let Some(cb) = cb {
+                cb();
+            }
+            return;
+        }
+        let pace = if !complete && self.is_urgent() {
+            Pace::Now
+        } else {
+            Pace::Relaxed
+        };
+        self.schedule(gen, pace);
+    }
+
+    /// Try to satisfy the pending scroll goal with what is rendered so far.
+    fn apply_goal(&self) {
+        let Some(goal) = self.goal.get() else { return };
+        let Some(view) = self.view.borrow().clone() else {
+            self.set_goal(None);
+            return;
+        };
+        if !view.is_mapped() {
+            return; // not laid out yet; the next pump retries
+        }
+        match goal {
+            Goal::Block(i) => {
+                if self.done.get() > i {
+                    let off = self.starts.borrow().get(i).map(|s| s.offset);
+                    if let Some(off) = off {
+                        let mut it = self.buffer.iter_at_offset(off);
+                        view.scroll_to_iter(&mut it, 0.0, true, 0.0, 0.0);
+                    }
+                    self.set_goal(None);
+                    self.reveal();
+                }
+            }
+            Goal::Px(px) => {
+                let Some(adj) = view.vadjustment() else {
+                    self.set_goal(None);
+                    return;
+                };
+                if adj.page_size() <= 1.0 {
+                    return;
+                }
+                let tries = self.goal_tries.get();
+                if tries > 0 && (adj.value() - self.last_set.get()).abs() > 2.0 {
+                    // The reader (or layout) moved things themselves: let go.
+                    self.set_goal(None);
+                    return;
+                }
+                let max = (adj.upper() - adj.page_size()).max(0.0);
+                let complete = self.is_done();
+                if max + 1.0 >= px {
+                    adj.set_value(px);
+                    self.last_set.set(adj.value());
+                    if (adj.value() - px).abs() < 1.0 {
+                        self.set_goal(None);
+                        return;
+                    }
+                } else if complete {
+                    adj.set_value(max);
+                    self.last_set.set(adj.value());
+                }
+                self.goal_tries.set(tries + 1);
+                if complete && tries + 1 >= GOAL_SETTLE_TRIES {
+                    self.set_goal(None);
+                }
+            }
+        }
+    }
+
+    /// Current vertical scroll value of the attached view, if any.
     fn current_scroll(&self) -> Option<(gtk::Adjustment, f64)> {
         let adj = self.view.borrow().as_ref().and_then(|v| v.vadjustment())?;
         let value = adj.value();
         Some((adj, value))
-    }
-
-    /// Put the vertical scroll value back. Applied once immediately (covers
-    /// the common case where the rebuilt content is already tall enough)
-    /// and once more on the next idle pass, after image placeholders and
-    /// table widgets have had a chance to claim their layout space, in case
-    /// the first restore got clamped to a still-settling, shorter content
-    /// height.
-    fn restore_scroll(&self, scroll: Option<(gtk::Adjustment, f64)>) {
-        let Some((adj, value)) = scroll else { return };
-        adj.set_value(value);
-        let adj = adj.clone();
-        glib::idle_add_local_once(move || adj.set_value(value));
     }
 
     /// Given an iterator position (e.g. from a click/gesture in the
@@ -562,13 +997,14 @@ impl MarkdownBuffer {
             let weak = scroller.downgrade();
             self.fit_hooks.borrow_mut().push(Rc::new(move |a| {
                 if weak.upgrade().is_none() {
-                    return;
+                    return false;
                 }
                 avail.set(a);
                 if !manual.get() {
                     *widths.borrow_mut() = layout::fit_widths(&weights, a, MIN_COL_WIDTH);
                 }
                 apply();
+                true
             }));
         }
 
@@ -784,14 +1220,16 @@ impl MarkdownBuffer {
             let (weak, avail_cell, place_slot) =
                 (holder.downgrade(), avail_cell.clone(), place_slot.clone());
             self.fit_hooks.borrow_mut().push(Rc::new(move |avail| {
-                if let Some(holder) = weak.upgrade() {
-                    avail_cell.set(avail);
-                    holder.set_size_request(avail.max(1), -1);
-                    let place = place_slot.borrow().clone();
-                    if let Some(place) = place {
-                        place();
-                    }
+                let Some(holder) = weak.upgrade() else {
+                    return false;
+                };
+                avail_cell.set(avail);
+                holder.set_size_request(avail.max(1), -1);
+                let place = place_slot.borrow().clone();
+                if let Some(place) = place {
+                    place();
                 }
+                true
             }));
         }
 
@@ -924,10 +1362,12 @@ impl MarkdownBuffer {
         rule.set_halign(gtk::Align::Start);
         rule.set_size_request(self.current_avail(), -1);
         let weak = rule.downgrade();
-        self.fit_hooks.borrow_mut().push(Rc::new(move |avail| {
-            if let Some(rule) = weak.upgrade() {
+        self.fit_hooks.borrow_mut().push(Rc::new(move |avail| match weak.upgrade() {
+            Some(rule) => {
                 rule.set_size_request(avail, -1);
+                true
             }
+            None => false,
         }));
         rule
     }
@@ -1171,6 +1611,81 @@ fn pad(s: &str, width: usize) -> String {
     } else {
         format!("{s}{}", " ".repeat(width - len))
     }
+}
+
+/// Hash of the raw Markdown, used to skip re-rendering identical text.
+fn hash_str(s: &str) -> u64 {
+    let mut h = DefaultHasher::new();
+    s.hash(&mut h);
+    h.finish()
+}
+
+/// Number of leading blocks the two lists share.
+fn common_prefix(a: &[Block], b: &[Block]) -> usize {
+    a.iter().zip(b).take_while(|(x, y)| x == y).count()
+}
+
+/// Rough "how much screen does this take", in characters. Only used to size
+/// the first slice and to map a scroll fraction to a block, so cheap and
+/// approximate beats exact.
+fn block_weight(block: &Block) -> usize {
+    fn cells(row: &[Vec<Inline>]) -> usize {
+        row.iter().map(|c| inline_chars(c) + 12).sum()
+    }
+    match block {
+        Block::Heading { inline, .. } => inline_chars(inline) + 40,
+        Block::Paragraph(inline) => inline_chars(inline) + 20,
+        Block::BlockQuote(inner) => inner.iter().map(block_weight).sum::<usize>() + 10,
+        Block::List { items, .. } => items
+            .iter()
+            .map(|it| 12 + it.blocks.iter().map(block_weight).sum::<usize>())
+            .sum(),
+        Block::CodeBlock { code, .. } => code.len() + 40,
+        Block::ThematicBreak => 30,
+        Block::Table { header, rows, .. } => {
+            cells(header) + rows.iter().map(|r| cells(r)).sum::<usize>() + 40
+        }
+        Block::HtmlBlock(raw) => raw.len() + 20,
+    }
+}
+
+fn inline_chars(inlines: &[Inline]) -> usize {
+    inlines
+        .iter()
+        .map(|i| match i {
+            Inline::Text(t) => t.len(),
+            Inline::Bold(v)
+            | Inline::Italic(v)
+            | Inline::Underline(v)
+            | Inline::Strikethrough(v)
+            | Inline::Highlight(v)
+            | Inline::Superscript(v)
+            | Inline::Subscript(v) => inline_chars(v),
+            Inline::Code(c) => c.len(),
+            Inline::Link { text, .. } => inline_chars(text),
+            // Pictures are tall.
+            Inline::Image { alt, .. } => alt.len() + 400,
+            Inline::LineBreak => 40,
+        })
+        .sum()
+}
+
+/// Index of the top-level block that contains the point `f` (0.0..=1.0) of
+/// the document's total weight.
+fn block_at_fraction(blocks: &[Block], f: f64) -> usize {
+    let total: usize = blocks.iter().map(block_weight).sum();
+    if total == 0 {
+        return 0;
+    }
+    let target = (f.clamp(0.0, 1.0) * total as f64) as usize;
+    let mut acc = 0usize;
+    for (i, b) in blocks.iter().enumerate() {
+        acc += block_weight(b);
+        if acc > target {
+            return i;
+        }
+    }
+    blocks.len().saturating_sub(1)
 }
 
 fn plain_text(inlines: &[Inline]) -> String {

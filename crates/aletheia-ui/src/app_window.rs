@@ -637,6 +637,13 @@ impl AppWindow {
             app.set_accels_for_action("win.find-in-note", &["<Ctrl>F"]);
         }
         {
+            let action = gio::SimpleAction::new("replace-in-note", None);
+            let editor = editor.clone();
+            action.connect_activate(move |_, _| editor.focus_note_replace());
+            window.add_action(&action);
+            app.set_accels_for_action("win.replace-in-note", &["<Ctrl>H"]);
+        }
+        {
             let action = gio::SimpleAction::new("search", None);
             let f = open_search.clone();
             action.connect_activate(move |_, _| f());

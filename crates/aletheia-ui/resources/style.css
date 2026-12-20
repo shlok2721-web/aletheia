@@ -693,6 +693,9 @@ button.al-tag-add:hover {
   background-color: alpha(#ffffff, 0.06);
 }
 
+.al-find-bar {
+  background-color: @al_bg_raised;
+}
 .al-editor-search-row {
   padding: 8px 28px;
   border-bottom: 1px solid alpha(#ffffff, 0.06);
@@ -708,6 +711,18 @@ button.al-tag-add:hover {
   font-size: 8.5pt;
   min-width: 68px;
   font-feature-settings: "tnum" 1;
+}
+.al-find-toggle {
+  font-size: 8.5pt;
+  font-weight: 600;
+  color: @al_text_muted;
+}
+.al-find-toggle:checked {
+  color: @al_accent;
+  background-color: alpha(#ffffff, 0.08);
+}
+.al-replace-row {
+  border-bottom: 1px solid alpha(#ffffff, 0.06);
 }
 .al-info-key {
   color: @al_text_muted;

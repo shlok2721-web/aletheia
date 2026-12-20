@@ -33,6 +33,7 @@ pub const GROUPS: &[Group] = &[
         items: &[
             s("New note", &["Ctrl N"]),
             s("Find in current note", &["Ctrl F"]),
+            s("Find and replace in current note", &["Ctrl H"]),
             s("Search all notes", &["Ctrl Shift F"]),
             s("Switch between Read and Edit", &["Ctrl E"]),
             s("Toggle folders panel", &["Ctrl 1"]),

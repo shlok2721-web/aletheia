@@ -18,7 +18,7 @@ pub use toolbar::{Action, Toolbar};
 
 use crate::config::TextAlign;
 use crate::state::{SharedState, ViewMode};
-use crate::widgets::{danger_menu_item, menu_heading, menu_item, IconButton};
+use crate::widgets::{add_search_tags, danger_menu_item, menu_heading, menu_item, FindBar, IconButton};
 use aletheia_core::{NoteId, TagId};
 use aletheia_icons::IconName;
 use aletheia_render_gtk::{MarkdownBuffer, Theme};
@@ -59,15 +59,17 @@ struct Inner {
     preview: MarkdownBuffer,
     toolbar: Toolbar,
     toolbar_scroller: ScrolledWindow,
-    find_row: GtkBox,
-    find_entry: gtk::SearchEntry,
-    find_count: Label,
-    search_matches: RefCell<Vec<(i32, i32)>>,
-    active_search_match: Cell<usize>,
+    find_bar: FindBar,
     source_search_tag: gtk::TextTag,
     source_active_search_tag: gtk::TextTag,
     preview_search_tag: gtk::TextTag,
     preview_active_search_tag: gtk::TextTag,
+    /// The next preview render is for a *different note* (start at the top,
+    /// don't inherit the previous note's scroll position).
+    fresh_preview: Cell<bool>,
+    /// Text position (0..1) last handed to the preview as "show this", so a
+    /// round trip Edit → View → Edit doesn't nudge the caret.
+    last_view_hint: Cell<Option<f64>>,
     /// `(pane width, content width)` last applied by `fit_column`.
     col_state: Cell<(i32, i32)>,
     current_note: RefCell<Option<NoteId>>,
@@ -102,21 +104,6 @@ fn popover_for(parent: &gtk::Button) -> gtk::Popover {
     let p = popover.clone();
     parent.connect_destroy(move |_| p.unparent());
     popover
-}
-
-fn add_search_tags(buffer: &TextBuffer, name: &str) -> (gtk::TextTag, gtk::TextTag) {
-    let table = buffer.tag_table();
-    let matches = gtk::TextTag::builder()
-        .name(format!("{name}-match"))
-        .background("#4a4226")
-        .build();
-    let active = gtk::TextTag::builder()
-        .name(format!("{name}-active"))
-        .background("#80652a")
-        .build();
-    table.add(&matches);
-    table.add(&active);
-    (matches, active)
 }
 
 impl EditorPane {
@@ -186,28 +173,10 @@ impl EditorPane {
         header.append(&tags_row);
         widget.append(&header);
 
-        // Find results inside the currently open note.
-        let find_row = GtkBox::new(Orientation::Horizontal, 6);
-        find_row.add_css_class("al-editor-search-row");
-        let find_entry = gtk::SearchEntry::new();
-        find_entry.set_hexpand(true);
-        find_entry.set_placeholder_text(Some("Find in this note…"));
-        find_entry.add_css_class("al-search-entry");
-        find_row.append(&find_entry);
-        let find_count = Label::new(Some("No matches"));
-        find_count.add_css_class("al-editor-search-count");
-        find_row.append(&find_count);
-        let find_previous = IconButton::with_size(IconName::ChevronUp, 14);
-        find_previous.set_tooltip("Previous match (Shift+Enter)");
-        find_row.append(&find_previous.widget);
-        let find_next = IconButton::with_size(IconName::ChevronDown, 14);
-        find_next.set_tooltip("Next match (Enter)");
-        find_row.append(&find_next.widget);
-        let find_close = IconButton::with_size(IconName::Close, 14);
-        find_close.set_tooltip("Close find (Esc)");
-        find_row.append(&find_close.widget);
-        find_row.set_visible(false);
-        widget.append(&find_row);
+        // Find / replace inside the currently open note (self-contained
+        // widget; `set_target` below points it at whichever pane is shown).
+        let find_bar = FindBar::new();
+        widget.append(find_bar.widget());
 
         let sep = gtk::Separator::new(Orientation::Horizontal);
         sep.add_css_class("al-header-rule");
@@ -315,15 +284,13 @@ impl EditorPane {
                 preview,
                 toolbar,
                 toolbar_scroller,
-                find_row,
-                find_entry,
-                find_count,
-                search_matches: RefCell::new(Vec::new()),
-                active_search_match: Cell::new(0),
+                find_bar,
                 source_search_tag,
                 source_active_search_tag,
                 preview_search_tag,
                 preview_active_search_tag,
+                fresh_preview: Cell::new(false),
+                last_view_hint: Cell::new(None),
                 col_state: Cell::new((-1, -1)),
                 current_note: RefCell::new(None),
                 autosave_source: RefCell::new(None),
@@ -354,7 +321,7 @@ impl EditorPane {
         this.wire_title_entry(state);
         this.wire_toolbar();
         this.wire_keys();
-        this.wire_note_search(&find_previous.widget, &find_next.widget, &find_close.widget);
+        this.wire_render_complete();
         this.wire_preview_links();
         this.wire_toolbar_state();
         this.wire_header_buttons(
@@ -476,9 +443,28 @@ impl EditorPane {
         if self.inner.current_note.borrow().is_none() {
             return;
         }
-        self.inner.find_row.set_visible(true);
-        self.inner.find_entry.grab_focus();
-        self.inner.find_entry.select_region(0, -1);
+        self.inner.find_bar.open(false);
+    }
+
+    /// Open find with the replace row showing (Ctrl+H).
+    pub fn focus_note_replace(&self) {
+        if self.inner.current_note.borrow().is_none() {
+            return;
+        }
+        self.inner.find_bar.open(true);
+    }
+
+    /// The preview fills in progressively; once the last block is in, search
+    /// results (which only see rendered text) must be recomputed.
+    fn wire_render_complete(&self) {
+        let weak = Rc::downgrade(&self.inner);
+        self.inner.preview.connect_render_complete(move || {
+            if let Some(inner) = weak.upgrade() {
+                if *inner.state.view_mode.borrow() == ViewMode::Preview {
+                    inner.find_bar.refresh_if_open();
+                }
+            }
+        });
     }
 
     fn notify_saved(&self) {
@@ -511,7 +497,7 @@ impl EditorPane {
 
     /// Nothing is open (e.g. the open note was just deleted).
     pub fn show_empty(&self, state: &SharedState) {
-        self.close_note_search();
+        self.inner.find_bar.close();
         // Cancel — never flush — a pending autosave: the note is gone.
         if let Some(src) = self.inner.autosave_source.borrow_mut().take() {
             src.remove();
@@ -533,7 +519,6 @@ impl EditorPane {
     }
 
     fn load_note_in_mode(&self, note_id: NoteId, state: &SharedState, mode: ViewMode) {
-        self.close_note_search();
         self.flush_pending_autosave(state);
 
         {
@@ -560,6 +545,11 @@ impl EditorPane {
             buf.end_irreversible_action();
             buf.place_cursor(&buf.start_iter());
             self.inner.suppress_change_handler.set(false);
+            // Different note: the preview starts from the top, and an open
+            // find bar re-searches the new text instead of going stale.
+            self.inner.fresh_preview.set(true);
+            self.inner.last_view_hint.set(None);
+            self.inner.find_bar.refresh_if_open();
 
             let breadcrumb_text = match note.notebook_id {
                 Some(nb_id) => {
@@ -910,38 +900,111 @@ impl EditorPane {
     }
 
     fn apply_view_mode(&self, mode: ViewMode, state: &SharedState) {
+        let inner = &self.inner;
         // The pill names the mode you would switch *to*.
-        self.inner.view_mode_label.set_label(match mode {
+        inner.view_mode_label.set_label(match mode {
             ViewMode::Source => "Read",
             ViewMode::Preview => "Edit",
         });
         // Formatting buttons edit the Markdown source, which isn't visible
         // (or focused) while previewing.
-        self.inner
-            .toolbar
-            .widget
-            .set_sensitive(mode == ViewMode::Source);
-        if self.inner.current_note.borrow().is_none() {
-            self.inner.stack.set_visible_child_name("empty");
+        inner.toolbar.widget.set_sensitive(mode == ViewMode::Source);
+        if inner.current_note.borrow().is_none() {
+            inner.stack.set_visible_child_name("empty");
             return;
         }
         match mode {
             ViewMode::Source => {
-                self.inner.stack.set_visible_child_name("source");
-                self.inner.source_view.grab_focus();
+                // Land the caret on the region the reader was looking at in
+                // the preview (only if they actually moved it).
+                self.sync_source_to_preview();
+                inner.stack.set_visible_child_name("source");
+                inner.source_view.grab_focus();
+                inner.find_bar.set_target(
+                    &inner.source_buffer,
+                    &inner.source_view,
+                    &inner.source_search_tag,
+                    &inner.source_active_search_tag,
+                    true,
+                );
             }
             ViewMode::Preview => {
-                let text = self.inner.source_buffer.text(
-                    &self.inner.source_buffer.start_iter(),
-                    &self.inner.source_buffer.end_iter(),
+                let text = inner.source_buffer.text(
+                    &inner.source_buffer.start_iter(),
+                    &inner.source_buffer.end_iter(),
                     false,
                 );
-                self.inner.preview.render(&text);
-                self.inner.stack.set_visible_child_name("preview");
+                // Viewport first: the preview renders one screenful of the
+                // region visible in the editor right now, the rest follows
+                // in the background (see `aletheia-render-gtk`).
+                if inner.fresh_preview.replace(false) {
+                    inner.preview.render_new(&text, None);
+                } else {
+                    let hint = self.source_top_fraction();
+                    inner.last_view_hint.set(hint);
+                    inner.preview.render_at(&text, hint);
+                }
+                inner.stack.set_visible_child_name("preview");
+                inner.find_bar.set_target(
+                    inner.preview.buffer(),
+                    &inner.preview_view,
+                    &inner.preview_search_tag,
+                    &inner.preview_active_search_tag,
+                    false,
+                );
             }
         }
-        self.refresh_note_search();
         let _ = state;
+    }
+
+    /// Fraction (0..1) of the way through `view`'s text at which its visible
+    /// area starts, or `None` if the view isn't on screen.
+    fn top_fraction(view: &TextView) -> Option<f64> {
+        if !view.is_mapped() {
+            return None;
+        }
+        let buffer = view.buffer();
+        let total = buffer.char_count();
+        if total <= 0 {
+            return None;
+        }
+        let rect = view.visible_rect();
+        let iter = view.iter_at_location(rect.x(), rect.y())?;
+        Some((iter.offset() as f64 / total as f64).clamp(0.0, 1.0))
+    }
+
+    fn source_top_fraction(&self) -> Option<f64> {
+        Self::top_fraction(&self.inner.source_view)
+    }
+
+    /// Coming back from the preview: if the reader scrolled it to a
+    /// noticeably different place than we last showed, move the caret and
+    /// the editor there. Within 3 % we leave the caret alone so a quick
+    /// Edit → View → Edit never nudges it.
+    fn sync_source_to_preview(&self) {
+        let inner = &self.inner;
+        if inner.fresh_preview.get() {
+            return; // a different note was just loaded; nothing to mirror
+        }
+        let Some(now) = Self::top_fraction(&inner.preview_view) else {
+            return;
+        };
+        if let Some(shown) = inner.last_view_hint.get() {
+            if (now - shown).abs() < 0.03 {
+                return;
+            }
+        } else if now < 0.01 {
+            return;
+        }
+        let buf = &inner.source_buffer;
+        let offset = (now * buf.char_count() as f64) as i32;
+        let mut iter = buf.iter_at_offset(offset);
+        iter.set_line_offset(0);
+        buf.place_cursor(&iter);
+        inner
+            .source_view
+            .scroll_to_iter(&mut iter, 0.0, true, 0.0, 0.0);
+        inner.last_view_hint.set(Some(now));
     }
 
     // --- title + autosave -------------------------------------------------
@@ -988,7 +1051,7 @@ impl EditorPane {
             if this.inner.suppress_change_handler.get() {
                 return;
             }
-            this.refresh_note_search();
+            this.inner.find_bar.refresh_if_open();
             if let Some(src) = this.inner.autosave_source.borrow_mut().take() {
                 src.remove();
             }
@@ -1042,8 +1105,9 @@ impl EditorPane {
             .to_string();
         state.save_current_note_body(&text);
         if *state.view_mode.borrow() == ViewMode::Preview {
+            // Unchanged text is a no-op; otherwise only the changed tail of
+            // the note is rebuilt. Find results refresh when it completes.
             self.inner.preview.render(&text);
-            self.refresh_note_search();
         }
         self.notify_saved();
     }
@@ -1198,178 +1262,6 @@ impl EditorPane {
             glib::Propagation::Proceed
         });
         self.inner.preview_view.add_controller(preview_keys);
-    }
-
-    fn wire_note_search(&self, previous: &gtk::Button, next: &gtk::Button, close: &gtk::Button) {
-        {
-            let this = self.clone();
-            self.inner.find_entry.connect_search_changed(move |_| {
-                this.inner.active_search_match.set(0);
-                this.refresh_note_search();
-            });
-        }
-        {
-            let this = self.clone();
-            self.inner.find_entry.connect_stop_search(move |_| {
-                this.close_note_search();
-                this.focus_editor_body();
-            });
-        }
-        {
-            let this = self.clone();
-            previous.connect_clicked(move |_| this.move_to_search_match(-1));
-        }
-        {
-            let this = self.clone();
-            next.connect_clicked(move |_| this.move_to_search_match(1));
-        }
-        {
-            let this = self.clone();
-            close.connect_clicked(move |_| {
-                this.close_note_search();
-                this.focus_editor_body();
-            });
-        }
-
-        let keys = gtk::EventControllerKey::new();
-        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let this = self.clone();
-        keys.connect_key_pressed(move |_, keyval, _, mods| {
-            if keyval == gdk::Key::Return || keyval == gdk::Key::KP_Enter {
-                if mods.contains(gdk::ModifierType::SHIFT_MASK) {
-                    this.move_to_search_match(-1);
-                } else {
-                    this.move_to_search_match(1);
-                }
-                return glib::Propagation::Stop;
-            }
-            if keyval == gdk::Key::Escape {
-                this.close_note_search();
-                this.focus_editor_body();
-                return glib::Propagation::Stop;
-            }
-            glib::Propagation::Proceed
-        });
-        self.inner.find_entry.add_controller(keys);
-    }
-
-    fn focus_editor_body(&self) {
-        if *self.inner.state.view_mode.borrow() == ViewMode::Source {
-            self.inner.source_view.grab_focus();
-        } else {
-            self.inner.preview_view.grab_focus();
-        }
-    }
-
-    fn close_note_search(&self) {
-        self.inner.find_row.set_visible(false);
-        self.inner.find_entry.set_text("");
-        self.inner.search_matches.borrow_mut().clear();
-        self.inner.active_search_match.set(0);
-        self.clear_note_search_highlights();
-        self.inner.find_count.set_label("No matches");
-    }
-
-    fn clear_note_search_highlights(&self) {
-        let buffers = [
-            (
-                self.inner.source_buffer.clone(),
-                self.inner.source_search_tag.clone(),
-                self.inner.source_active_search_tag.clone(),
-            ),
-            (
-                self.inner.preview.buffer().clone(),
-                self.inner.preview_search_tag.clone(),
-                self.inner.preview_active_search_tag.clone(),
-            ),
-        ];
-        for (buffer, match_tag, active_tag) in buffers {
-            let start = buffer.start_iter();
-            let end = buffer.end_iter();
-            buffer.remove_tag(&match_tag, &start, &end);
-            buffer.remove_tag(&active_tag, &start, &end);
-        }
-    }
-
-    fn search_target(&self) -> (TextBuffer, gtk::TextTag, gtk::TextTag, TextView) {
-        if *self.inner.state.view_mode.borrow() == ViewMode::Source {
-            (
-                self.inner.source_buffer.clone(),
-                self.inner.source_search_tag.clone(),
-                self.inner.source_active_search_tag.clone(),
-                self.inner.source_view.clone(),
-            )
-        } else {
-            (
-                self.inner.preview.buffer().clone(),
-                self.inner.preview_search_tag.clone(),
-                self.inner.preview_active_search_tag.clone(),
-                self.inner.preview_view.clone(),
-            )
-        }
-    }
-
-    fn refresh_note_search(&self) {
-        self.clear_note_search_highlights();
-        let query = self.inner.find_entry.text().to_string();
-        let (buffer, matches_tag, _, _) = self.search_target();
-        let mut matches = Vec::new();
-
-        if !query.is_empty() {
-            let mut cursor = buffer.start_iter();
-            while let Some((start, end)) =
-                cursor.forward_search(&query, gtk::TextSearchFlags::CASE_INSENSITIVE, None)
-            {
-                matches.push((start.offset(), end.offset()));
-                buffer.apply_tag(&matches_tag, &start, &end);
-                cursor = end;
-                if cursor.is_end() {
-                    break;
-                }
-            }
-        }
-
-        self.inner.search_matches.replace(matches);
-        self.inner.active_search_match.set(0);
-        if self.inner.search_matches.borrow().is_empty() {
-            self.inner.find_count.set_label(if query.is_empty() {
-                "No matches"
-            } else {
-                "0 matches"
-            });
-        } else {
-            self.focus_search_match(0);
-        }
-    }
-
-    fn focus_search_match(&self, index: usize) {
-        let selected = self.inner.search_matches.borrow().get(index).copied();
-        let Some((start_offset, end_offset)) = selected else {
-            return;
-        };
-        let (buffer, _, active_tag, view) = self.search_target();
-        let all_start = buffer.start_iter();
-        let all_end = buffer.end_iter();
-        buffer.remove_tag(&active_tag, &all_start, &all_end);
-        let mut start = buffer.iter_at_offset(start_offset);
-        let end = buffer.iter_at_offset(end_offset);
-        buffer.apply_tag(&active_tag, &start, &end);
-        view.scroll_to_iter(&mut start, 0.15, false, 0.0, 0.0);
-        let total = self.inner.search_matches.borrow().len();
-        self.inner
-            .find_count
-            .set_label(&format!("{} of {total}", index + 1));
-    }
-
-    fn move_to_search_match(&self, delta: isize) {
-        let total = self.inner.search_matches.borrow().len();
-        if total == 0 {
-            return;
-        }
-        let current = self.inner.active_search_match.get() as isize;
-        let next = (current + delta).rem_euclid(total as isize) as usize;
-        self.inner.active_search_match.set(next);
-        self.focus_search_match(next);
     }
 
     /// `Enter` inside a list item: start the next item (same bullet /
