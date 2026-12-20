@@ -35,8 +35,10 @@
 
 pub mod buffer;
 pub mod layout;
+pub mod scheme;
+pub mod syntax;
 pub mod tags;
 pub mod theme;
 
 pub use buffer::MarkdownBuffer;
-pub use theme::Theme;
+pub use theme::{Theme, ThemeKind};

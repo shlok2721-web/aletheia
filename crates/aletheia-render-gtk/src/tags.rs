@@ -44,6 +44,21 @@ pub mod names {
     pub const CODE_PAD: &str = "al-code-pad";
     pub const CODE_LANG: &str = "al-code-lang";
 
+    // --- Per-token syntax highlighting inside fenced code blocks ----------
+    // (Obsidian Warm pass — see `crate::syntax`.) One tag per
+    // `theme::SyntaxPalette` field; applied *on top of* `CODE_BLOCK` so
+    // they only override the foreground color, keeping the block's
+    // monospace family / background / margins from `CODE_BLOCK`.
+    pub const SYN_COMMENT: &str = "al-syn-comment";
+    pub const SYN_STRING: &str = "al-syn-string";
+    pub const SYN_NUMBER: &str = "al-syn-number";
+    pub const SYN_KEYWORD: &str = "al-syn-keyword";
+    pub const SYN_BOOLEAN: &str = "al-syn-boolean";
+    pub const SYN_CONSTANT: &str = "al-syn-constant";
+    pub const SYN_DECORATOR: &str = "al-syn-decorator";
+    pub const SYN_FUNCTION: &str = "al-syn-function";
+    pub const SYN_BUILTIN: &str = "al-syn-builtin";
+
     /// Deepest list level that gets its own indent tag; deeper lists reuse it.
     pub const MAX_LIST_DEPTH: usize = 8;
 
@@ -80,7 +95,9 @@ pub fn build_tag_table(theme: &Theme) -> TextTagTable {
             .pixels_above_lines(if level <= 2 { 12 } else { 8 })
             .pixels_below_lines(if level <= 2 { 4 } else { 2 })
             .pixels_inside_wrap(2)
-            .foreground(theme.text_primary)
+            // One color per level (Obsidian Warm pass): `heading_colors` is
+            // indexed 0 = H1 .. 5 = H6, so `level - 1`.
+            .foreground(theme.heading_colors[(level - 1) as usize])
             .justification(gtk::Justification::Left)
             .build());
     }
@@ -118,11 +135,13 @@ pub fn build_tag_table(theme: &Theme) -> TextTagTable {
     add(TextTag::builder()
         .name(names::BOLD)
         .weight(pango::Weight::Bold.into_glib())
+        .foreground(theme.bold_fg)
         .build());
 
     add(TextTag::builder()
         .name(names::ITALIC)
         .style(pango::Style::Italic)
+        .foreground(theme.italic_fg)
         .build());
 
     add(TextTag::builder()
@@ -133,6 +152,7 @@ pub fn build_tag_table(theme: &Theme) -> TextTagTable {
     add(TextTag::builder()
         .name(names::STRIKETHROUGH)
         .strikethrough(true)
+        .foreground(theme.strikethrough_fg)
         .build());
 
     add(TextTag::builder()
@@ -156,8 +176,8 @@ pub fn build_tag_table(theme: &Theme) -> TextTagTable {
     add(TextTag::builder()
         .name(names::CODE)
         .family(theme.monospace_family)
-        .background(theme.code_bg)
-        .foreground(theme.code_fg)
+        .background(theme.inline_code_bg)
+        .foreground(theme.inline_code_fg)
         .build());
 
     // Code blocks: `paragraph_background` paints the whole line width (not
@@ -178,6 +198,31 @@ pub fn build_tag_table(theme: &Theme) -> TextTagTable {
         .wrap_mode(gtk::WrapMode::WordChar)
         .justification(gtk::Justification::Left)
         .build());
+
+    // Per-token syntax tags, applied *in addition to* `CODE_BLOCK` by
+    // `buffer.rs::render_code_block` (see `crate::syntax::highlight`). Only
+    // `foreground` is set so `CODE_BLOCK`'s family/background/margins show
+    // through unchanged; added *after* `CODE_BLOCK` so they win tag
+    // priority on the `foreground` property specifically (GTK resolves a
+    // property from the highest-priority tag that sets it; priority here
+    // is simply table-insertion order).
+    for (name, color) in [
+        (names::SYN_COMMENT, theme.syntax.comment),
+        (names::SYN_STRING, theme.syntax.string),
+        (names::SYN_NUMBER, theme.syntax.number),
+        (names::SYN_KEYWORD, theme.syntax.keyword),
+        (names::SYN_BOOLEAN, theme.syntax.boolean),
+        (names::SYN_CONSTANT, theme.syntax.constant),
+        (names::SYN_DECORATOR, theme.syntax.decorator),
+        (names::SYN_FUNCTION, theme.syntax.function),
+        (names::SYN_BUILTIN, theme.syntax.builtin),
+    ] {
+        let mut builder = TextTag::builder().name(name).foreground(color);
+        if name == names::SYN_COMMENT {
+            builder = builder.style(pango::Style::Italic);
+        }
+        add(builder.build());
+    }
 
     // Top / bottom padding lines of a code block (also hosts the language
     // label).
@@ -233,7 +278,7 @@ pub fn build_tag_table(theme: &Theme) -> TextTagTable {
 
     add(TextTag::builder()
         .name(names::LIST_MARKER)
-        .foreground(theme.accent.as_str())
+        .foreground(theme.list_marker)
         .weight(pango::Weight::Bold.into_glib())
         .build());
 

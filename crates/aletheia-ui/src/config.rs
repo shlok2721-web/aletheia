@@ -164,6 +164,21 @@ pub struct UiConfig {
     /// `None` until a note has ever been opened, or if the saved note no
     /// longer exists.
     pub last_opened_note: Option<String>,
+    /// Which built-in palette is active (`"dark"` / `"obsidian-warm"`), as
+    /// `aletheia_render_gtk::ThemeKind::as_str()`. Unknown values fall
+    /// back to the default rather than erroring, same as every other
+    /// field here.
+    pub theme_name: String,
+    /// Open editor tabs, in display order, each a `note:<uuid>` or
+    /// `file:<absolute path>` — see `editor::tabs`. Restored on launch so
+    /// the tab bar comes back exactly as it was left; **tab contents are
+    /// never persisted here**, only which tabs were open, since the whole
+    /// point of lazy loading (see `editor::tabs` module docs) is that a
+    /// tab's buffer doesn't exist until it's activated.
+    pub open_tabs: Vec<String>,
+    /// Index into `open_tabs` of the tab that was active when the app
+    /// closed. `None` (or out of range) means no tab / the empty state.
+    pub active_tab: Option<usize>,
 }
 
 impl Default for UiConfig {
@@ -189,9 +204,15 @@ impl Default for UiConfig {
             content_width: DEFAULT_CONTENT_WIDTH,
             topbar_height: DEFAULT_TOPBAR_HEIGHT,
             last_opened_note: None,
+            theme_name: DEFAULT_THEME.into(),
+            open_tabs: Vec::new(),
+            active_tab: None,
         }
     }
 }
+
+/// Default palette: "Obsidian Warm" (see `aletheia_render_gtk::Theme::obsidian_warm`).
+pub const DEFAULT_THEME: &str = "obsidian-warm";
 
 /// `~/.config/aletheia` (or the platform equivalent).
 pub fn config_dir() -> PathBuf {
@@ -299,6 +320,31 @@ impl UiConfig {
                         cfg.last_opened_note = Some(value.to_string());
                     }
                 }
+                "theme_name" => {
+                    // Accept any value here (unlike `last_opened_note`'s
+                    // UUID check) — `ThemeKind::from_str` already treats
+                    // an unrecognized string as "fall back to Dark", so a
+                    // typo or a future-version theme name can never be a
+                    // parse error, just a silent fallback.
+                    cfg.theme_name = value.to_string();
+                }
+                "open_tabs" => {
+                    // Comma-separated `note:<uuid>` / `file:<path>` tokens.
+                    // A path containing a comma is the one case this can't
+                    // round-trip; accepted as a known limitation (same
+                    // trade-off `aletheia_core::Tag` name parsing makes
+                    // elsewhere) rather than inventing an escaping scheme
+                    // for one rare filename character.
+                    cfg.open_tabs = value
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect();
+                }
+                "active_tab" => {
+                    cfg.active_tab = value.parse().ok();
+                }
                 "accent" | "bg_topbar" | "bg_panel1" | "bg_panel2" | "bg_panel3"
                 | "accent_panel1" | "accent_panel2" | "accent_panel3"
                     if valid_hex(value) =>
@@ -377,6 +423,9 @@ impl UiConfig {
              content_width={}\n\
              topbar_height={}\n\
              last_opened_note={}\n\
+             theme_name={}\n\
+             open_tabs={}\n\
+             active_tab={}\n\
              theme_rev={}\n",
             self.sidebar_width,
             self.notelist_width,
@@ -398,6 +447,9 @@ impl UiConfig {
             self.content_width,
             self.topbar_height,
             self.last_opened_note.as_deref().unwrap_or(""),
+            self.theme_name,
+            self.open_tabs.join(","),
+            self.active_tab.map(|i| i.to_string()).unwrap_or_default(),
             THEME_REV,
         )
     }

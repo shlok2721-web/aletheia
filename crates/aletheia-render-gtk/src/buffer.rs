@@ -790,7 +790,8 @@ impl Core {
         };
         let pad = with(names::CODE_PAD);
         let body = with(names::CODE_BLOCK);
-        match lang.map(str::trim).filter(|l| !l.is_empty()) {
+        let lang_tag = lang.map(str::trim).filter(|l| !l.is_empty());
+        match lang_tag {
             Some(l) => {
                 let cap = with(names::CODE_LANG);
                 self.insert(iter, &l.to_lowercase(), &cap);
@@ -798,7 +799,30 @@ impl Core {
             }
             None => self.insert(iter, "\n", &pad),
         }
-        self.insert(iter, code.trim_end_matches('\n'), &body);
+        // Per-token syntax highlighting (Obsidian Warm pass): color only
+        // the spans `syntax::highlight` recognizes, falling back to the
+        // code block's own default foreground (already set by `body`)
+        // everywhere else. `lang_tag` defaults to "" (the generic keyword
+        // set in `syntax::keywords_for`) when the fence has no language.
+        let trimmed = code.trim_end_matches('\n');
+        let lang_name = lang_tag.map(|l| l.trim().to_lowercase()).unwrap_or_default();
+        let spans = crate::syntax::highlight(&lang_name, trimmed);
+        let mut pos = 0usize;
+        for span in &spans {
+            if span.start > pos {
+                self.insert(iter, &trimmed[pos..span.start], &body);
+            }
+            // `body` (ctx + CODE_BLOCK) *and* the syntax tag together: the
+            // syntax tag only sets `foreground`/`style`, so family,
+            // background and margins still come from CODE_BLOCK.
+            let mut styled = body.clone();
+            styled.push(get(&self.tag_table, span.category.tag_name()));
+            self.insert(iter, &trimmed[span.start..span.end], &styled);
+            pos = span.end;
+        }
+        if pos < trimmed.len() {
+            self.insert(iter, &trimmed[pos..], &body);
+        }
         self.insert(iter, "\n", &body);
         // Bottom padding line; the block separator's newline closes it.
         self.insert(iter, "\u{200b}", &pad);

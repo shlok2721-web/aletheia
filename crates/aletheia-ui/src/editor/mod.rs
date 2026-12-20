@@ -13,7 +13,9 @@
 //! * links in the rendered view are clickable.
 
 mod format;
+mod tabs;
 mod toolbar;
+pub use tabs::{TabBar, TabSource};
 pub use toolbar::{Action, Toolbar};
 
 use crate::config::TextAlign;
@@ -23,7 +25,7 @@ use crate::widgets::{
 };
 use aletheia_core::{NoteId, TagId};
 use aletheia_icons::IconName;
-use aletheia_render_gtk::{MarkdownBuffer, Theme};
+use aletheia_render_gtk::MarkdownBuffer;
 use format::{heading_level, inside_delimited, parse_list_prefix};
 use gio::prelude::*;
 use gtk::prelude::*;
@@ -32,6 +34,7 @@ use gtk::{
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use tabs::{TabBar, TabSource};
 
 /// How long to wait after the last keystroke before persisting to
 /// `aletheia-storage` and re-indexing for search.
@@ -85,6 +88,13 @@ struct Inner {
     on_changed: RefCell<Option<Box<dyn Fn()>>>,
     on_delete: RefCell<Option<Box<dyn Fn(NoteId)>>>,
     on_search: RefCell<Option<Box<dyn Fn()>>>,
+    /// Open-note / open-file tabs. Tab contents load lazily, on first activation.
+    tabs: Rc<TabBar>,
+    /// Set while a tab switch / close is being applied, so the tab callbacks
+    /// don't re-enter `load_note` / `show_empty`.
+    in_tab_op: Cell<bool>,
+    /// View mode the next tab activation should open a note in.
+    pending_mode: Cell<Option<ViewMode>>,
 }
 
 #[derive(Clone)]
@@ -173,6 +183,8 @@ impl EditorPane {
         let tags_row = GtkBox::new(Orientation::Horizontal, 6);
         tags_row.add_css_class("al-tags-row");
         header.append(&tags_row);
+        let tabs = TabBar::new();
+        widget.append(tabs.widget());
         widget.append(&header);
 
         // Find / replace inside the currently open note (self-contained
@@ -204,8 +216,12 @@ impl EditorPane {
             .child(&source_view)
             .build();
 
-        let preview =
-            MarkdownBuffer::new(Theme::dark_with_accent(&state.ui.borrow().accent_panel3));
+        // Obsidian Warm pass: the active palette (`UiConfig::theme_name`,
+        // default "Obsidian Warm" — see `crate::style::apply_editor_theme`)
+        // now drives every markdown-preview color, not just the accent, so
+        // this reads the resolved `Theme` from `crate::style` instead of
+        // recoloring `Theme::dark()` with just `accent_panel3`.
+        let preview = MarkdownBuffer::new(crate::style::current_theme());
         let (preview_search_tag, preview_active_search_tag) =
             add_search_tags(preview.buffer(), "al-preview-find");
         let preview_view = TextView::builder()
@@ -301,6 +317,9 @@ impl EditorPane {
                 on_changed: RefCell::new(None),
                 on_delete: RefCell::new(None),
                 on_search: RefCell::new(None),
+                tabs,
+                in_tab_op: Cell::new(false),
+                pending_mode: Cell::new(None),
             }),
         };
 
@@ -355,6 +374,9 @@ impl EditorPane {
         // Make the stack / pill / toolbar agree with the initial mode.
         let initial_mode = *state.view_mode.borrow();
         this.apply_view_mode(initial_mode, state);
+
+        // Last: restoring tabs loads the active one, which needs everything above wired.
+        this.wire_tabs(state);
 
         this
     }
@@ -470,12 +492,14 @@ impl EditorPane {
     }
 
     fn notify_saved(&self) {
+        self.set_current_tab_dirty(false);
         if let Some(f) = self.inner.on_saved.borrow().as_ref() {
             f();
         }
     }
 
     fn notify_changed(&self) {
+        self.set_current_tab_dirty(true);
         if let Some(f) = self.inner.on_changed.borrow().as_ref() {
             f();
         }
@@ -486,19 +510,41 @@ impl EditorPane {
     /// Open an **existing** note. Existing notes always open in view
     /// (rendered preview) mode; press the pill in the header to edit.
     pub fn load_note(&self, note_id: NoteId, state: &SharedState) {
-        self.load_note_in_mode(note_id, state, ViewMode::Preview);
+        self.open_note_tab(note_id, state, ViewMode::Preview);
+    }
+
+    /// Open an existing file from disk (outside the vault) in a tab.
+    pub fn open_file(&self, path: std::path::PathBuf) {
+        let title = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        self.inner.tabs.open(TabSource::File(path), &title, true);
     }
 
     /// Open a **just-created** note. New notes always open in edit mode,
     /// with the title selected so you can start typing right away.
     pub fn load_new_note(&self, note_id: NoteId, state: &SharedState) {
-        self.load_note_in_mode(note_id, state, ViewMode::Source);
+        self.open_note_tab(note_id, state, ViewMode::Source);
         self.inner.title_entry.grab_focus();
         self.inner.title_entry.select_region(0, -1);
     }
 
     /// Nothing is open (e.g. the open note was just deleted).
     pub fn show_empty(&self, state: &SharedState) {
+        // The open note is gone: drop its tab without letting the tab
+        // callbacks load a neighbour (the caller decides what comes next).
+        let gone = *self.inner.current_note.borrow();
+        if let Some(id) = gone {
+            self.inner.in_tab_op.set(true);
+            self.inner.tabs.close_source(&TabSource::Note(id));
+            self.inner.in_tab_op.set(false);
+            self.persist_tabs(state);
+        }
+        self.show_empty_inner(state);
+    }
+
+    fn show_empty_inner(&self, state: &SharedState) {
         self.inner.find_bar.close();
         // Cancel — never flush — a pending autosave: the note is gone.
         if let Some(src) = self.inner.autosave_source.borrow_mut().take() {
@@ -518,6 +564,132 @@ impl EditorPane {
         self.inner.pin_btn.set_toggled(false);
         self.inner.star_btn.set_toggled(false);
         self.inner.view_mode_label.set_label("Edit");
+    }
+
+    // --- tabs ----------------------------------------------------------
+
+    fn open_note_tab(&self, note_id: NoteId, state: &SharedState, mode: ViewMode) {
+        let title = match state.workspace.borrow().note(note_id) {
+            Ok(n) => n.title.clone(),
+            Err(_) => {
+                log::warn!("open_note_tab: note {note_id} not found");
+                return;
+            }
+        };
+        // Remember the requested mode for the activation callback.
+        self.inner.pending_mode.set(Some(mode));
+        self.inner.tabs.open(TabSource::Note(note_id), &title, true);
+        self.inner.pending_mode.set(None);
+        // Tab was already active (no callback) but the pane shows something
+        // else (e.g. it was emptied): load it directly.
+        if *self.inner.current_note.borrow() != Some(note_id) {
+            self.load_note_in_mode(note_id, state, mode);
+        }
+    }
+
+    fn set_current_tab_dirty(&self, dirty: bool) {
+        if let Some(id) = *self.inner.current_note.borrow() {
+            self.inner.tabs.set_dirty(&TabSource::Note(id), dirty);
+        }
+    }
+
+    fn persist_tabs(&self, state: &SharedState) {
+        let (tokens, active) = self.inner.tabs.serialize();
+        {
+            let mut ui = state.ui.borrow_mut();
+            ui.open_tabs = tokens;
+            ui.active_tab = active;
+        }
+        state.save_ui_config();
+    }
+
+    /// Load a file from disk into the shared source buffer. Not a vault
+    /// note: `current_note` is cleared so autosave never writes it to storage.
+    fn load_file_tab(&self, path: &std::path::Path, state: &SharedState) {
+        self.flush_pending_autosave(state);
+        let text = match std::fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) => {
+                log::warn!("open file {}: {e}", path.display());
+                format!("Could not read {}: {e}", path.display())
+            }
+        };
+        *self.inner.current_note.borrow_mut() = None;
+        self.inner.suppress_change_handler.set(true);
+        self.inner.title_entry.set_text(
+            &path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        );
+        let buf = &self.inner.source_buffer;
+        buf.begin_irreversible_action();
+        buf.set_text(&text);
+        buf.end_irreversible_action();
+        buf.place_cursor(&buf.start_iter());
+        self.inner.suppress_change_handler.set(false);
+        self.inner.breadcrumb.set_label(&path.display().to_string());
+        self.inner.title_entry.set_sensitive(false);
+        self.inner.toolbar_scroller.set_sensitive(true);
+        *state.view_mode.borrow_mut() = ViewMode::Source;
+        self.apply_view_mode(ViewMode::Source, state);
+    }
+
+    fn wire_tabs(&self, state: &SharedState) {
+        let weak = Rc::downgrade(&self.inner);
+        let st = state.clone();
+        self.inner.tabs.connect_activate(move |source, _already_loaded| {
+            let Some(inner) = weak.upgrade() else { return };
+            let pane = EditorPane { inner };
+            if pane.inner.in_tab_op.get() {
+                return;
+            }
+            pane.inner.in_tab_op.set(true);
+            match source {
+                TabSource::Note(id) => {
+                    // Lazy: the body is only read from storage now, when
+                    // the tab becomes active.
+                    let mode = pane.inner.pending_mode.get().unwrap_or(ViewMode::Preview);
+                    pane.load_note_in_mode(*id, &st, mode);
+                }
+                TabSource::File(p) => pane.load_file_tab(p, &st),
+            }
+            pane.inner.in_tab_op.set(false);
+            pane.persist_tabs(&st);
+        });
+        let weak = Rc::downgrade(&self.inner);
+        let st = state.clone();
+        self.inner.tabs.connect_all_closed(move || {
+            let Some(inner) = weak.upgrade() else { return };
+            let pane = EditorPane { inner };
+            if pane.inner.in_tab_op.get() {
+                return;
+            }
+            pane.show_empty_inner(&st);
+            pane.persist_tabs(&st);
+        });
+
+        // Restore last session's tabs: all unloaded except the active one.
+        let (tokens, active) = {
+            let ui = state.ui.borrow();
+            (ui.open_tabs.clone(), ui.active_tab)
+        };
+        let restored: Vec<(TabSource, String)> = TabBar::parse_saved_sources(&tokens)
+            .into_iter()
+            .filter_map(|src| match &src {
+                TabSource::Note(id) => state
+                    .workspace
+                    .borrow()
+                    .note(*id)
+                    .ok()
+                    .map(|n| (src.clone(), n.title.clone())),
+                TabSource::File(p) if p.exists() => {
+                    let t = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    Some((src.clone(), t))
+                }
+                _ => None,
+            })
+            .collect();
+        // `active` indexes the unfiltered list; only trust it if nothing was dropped.
+        let active = if restored.len() == tokens.len() { active } else { None };
+        self.inner.tabs.restore(&restored, active);
     }
 
     fn load_note_in_mode(&self, note_id: NoteId, state: &SharedState, mode: ViewMode) {

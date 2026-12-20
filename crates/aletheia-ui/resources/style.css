@@ -1114,3 +1114,10 @@ window.al-vault passwordentry:focus-within {
   padding: 8px 14px;
   border-top: 1px solid alpha(#ffffff, 0.07);
 }
+
+/* Editor tabs */
+.al-tab-bar { padding: 4px 8px 0 8px; }
+.al-tab { padding: 4px 10px; border-radius: 6px 6px 0 0; opacity: 0.7; }
+.al-tab:hover { opacity: 1; }
+.al-tab.active { opacity: 1; background: alpha(currentColor, 0.08); }
+.al-tab-dirty-dot { color: @accent_color; }

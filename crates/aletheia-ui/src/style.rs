@@ -57,8 +57,30 @@ thread_local! {
     static INTERFACE_SCALE_PROVIDER: gtk::CssProvider = gtk::CssProvider::new();
     static EDITOR_SCALE_PROVIDER: gtk::CssProvider = gtk::CssProvider::new();
     static ACCENT_PROVIDER: gtk::CssProvider = gtk::CssProvider::new();
+    /// The Obsidian-Warm-pass color scheme (see `aletheia_render_gtk::scheme`):
+    /// `.al-editor-textview` background/foreground/selection/caret, plus the
+    /// `al-hr` thematic-break color. Reloaded by [`apply_editor_theme`]
+    /// whenever `UiConfig::theme_name` changes — this, not `USER_PROVIDER`,
+    /// is the "CSS generated from the palette and loaded at runtime" piece;
+    /// `USER_PROVIDER` is the *separate*, pre-existing hand-edited-override
+    /// mechanism below.
+    static THEME_PROVIDER: gtk::CssProvider = gtk::CssProvider::new();
     static USER_PROVIDER: gtk::CssProvider = gtk::CssProvider::new();
     static MONITORS: RefCell<Vec<gio::FileMonitor>> = const { RefCell::new(Vec::new()) };
+    /// The currently resolved palette, shared with `editor/mod.rs` and
+    /// `editor/tabs.rs` so a tab's `GtkTextTag`s (built per-buffer by
+    /// `aletheia_render_gtk::tags::build_tag_table`) use the same colors
+    /// the chrome CSS was just generated from.
+    static CURRENT_THEME: RefCell<aletheia_render_gtk::Theme> =
+        RefCell::new(aletheia_render_gtk::ThemeKind::from_str(config::DEFAULT_THEME).resolve());
+}
+
+/// The palette every new `MarkdownBuffer`/tag table should be built with —
+/// call this rather than re-deriving a `Theme` from `UiConfig` by hand, so
+/// there's exactly one place (`apply_editor_theme`) that decides which
+/// `Theme` is "current".
+pub fn current_theme() -> aletheia_render_gtk::Theme {
+    CURRENT_THEME.with(|t| t.borrow().clone())
 }
 
 /// Base size of `window.al-window` in `style.css`. A selector that sets its
@@ -123,6 +145,7 @@ pub fn load() {
         &INTERFACE_SCALE_PROVIDER,
         &EDITOR_SCALE_PROVIDER,
         &ACCENT_PROVIDER,
+        &THEME_PROVIDER,
     ] {
         p.with(|p| {
             gtk::style_context_add_provider_for_display(
@@ -180,6 +203,43 @@ pub fn apply_ui(cfg: &UiConfig) {
     apply_interface_scale(cfg.ui_scale);
     apply_editor_scale(cfg.font_scale);
     apply_panel_accents(cfg);
+    apply_editor_theme(cfg);
+}
+
+/// Resolve `cfg.theme_name` to a [`aletheia_render_gtk::Theme`], generate
+/// its chrome CSS into [`THEME_PROVIDER`] (loaded at runtime — no
+/// recompile, no restart), write its GtkSourceView scheme XML to disk
+/// (see `scheme::write_scheme_file`; harmless no-op for today's plain
+/// `TextView` editor, ready for the `sourceview5` migration), and stash
+/// the resolved `Theme` in [`CURRENT_THEME`] so the next note/tab opened
+/// builds its `GtkTextTag` table from it (see `editor/mod.rs`,
+/// `editor/tabs.rs`).
+///
+/// Call this whenever `cfg.theme_name` changes (the settings window does,
+/// via `apply_ui`) — existing open tabs keep whatever tag table they were
+/// built with until their buffer is rebuilt (switching note, or a future
+/// "recolor open tabs" action), which matches how `apply_panel_accents`
+/// already treats already-rendered content as not worth force-refreshing.
+pub fn apply_editor_theme(cfg: &UiConfig) {
+    use aletheia_render_gtk::{scheme, ThemeKind};
+
+    let kind = ThemeKind::from_str(&cfg.theme_name);
+    let theme = kind.resolve();
+
+    THEME_PROVIDER.with(|p| p.load_from_string(&scheme::chrome_css(&theme)));
+
+    if let Err(e) = scheme::write_scheme_file(&theme, kind.as_str(), display_name(kind)) {
+        log::warn!("could not write GtkSourceView scheme file for {}: {e}", kind.as_str());
+    }
+
+    CURRENT_THEME.with(|t| *t.borrow_mut() = theme);
+}
+
+fn display_name(kind: aletheia_render_gtk::ThemeKind) -> &'static str {
+    match kind {
+        aletheia_render_gtk::ThemeKind::Dark => "Aletheia Dark",
+        aletheia_render_gtk::ThemeKind::ObsidianWarm => "Obsidian Warm",
+    }
 }
 
 fn scaled_css(rules: &[(&str, f64)], scale: f64) -> String {

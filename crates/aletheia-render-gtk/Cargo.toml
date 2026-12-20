@@ -17,5 +17,9 @@ gdk.workspace    = true
 pango.workspace  = true
 glib.workspace   = true
 log.workspace    = true
+# `syntax.rs` (code-block token highlighting): a handful of named-group
+# regexes, compiled once via `once_cell::sync::Lazy`.
+regex.workspace       = true
+once_cell.workspace   = true
 
 [dev-dependencies]
