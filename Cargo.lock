@@ -84,7 +84,9 @@ dependencies = [
  "glib",
  "gtk4",
  "log",
+ "once_cell",
  "pango",
+ "regex",
 ]
 
 [[package]]

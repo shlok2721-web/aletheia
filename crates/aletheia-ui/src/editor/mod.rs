@@ -616,7 +616,10 @@ impl EditorPane {
         *self.inner.current_note.borrow_mut() = None;
         self.inner.suppress_change_handler.set(true);
         self.inner.title_entry.set_text(
-            &path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            &path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
         );
         let buf = &self.inner.source_buffer;
         buf.begin_irreversible_action();
@@ -634,25 +637,27 @@ impl EditorPane {
     fn wire_tabs(&self, state: &SharedState) {
         let weak = Rc::downgrade(&self.inner);
         let st = state.clone();
-        self.inner.tabs.connect_activate(move |source, _already_loaded| {
-            let Some(inner) = weak.upgrade() else { return };
-            let pane = EditorPane { inner };
-            if pane.inner.in_tab_op.get() {
-                return;
-            }
-            pane.inner.in_tab_op.set(true);
-            match source {
-                TabSource::Note(id) => {
-                    // Lazy: the body is only read from storage now, when
-                    // the tab becomes active.
-                    let mode = pane.inner.pending_mode.get().unwrap_or(ViewMode::Preview);
-                    pane.load_note_in_mode(*id, &st, mode);
+        self.inner
+            .tabs
+            .connect_activate(move |source, _already_loaded| {
+                let Some(inner) = weak.upgrade() else { return };
+                let pane = EditorPane { inner };
+                if pane.inner.in_tab_op.get() {
+                    return;
                 }
-                TabSource::File(p) => pane.load_file_tab(p, &st),
-            }
-            pane.inner.in_tab_op.set(false);
-            pane.persist_tabs(&st);
-        });
+                pane.inner.in_tab_op.set(true);
+                match source {
+                    TabSource::Note(id) => {
+                        // Lazy: the body is only read from storage now, when
+                        // the tab becomes active.
+                        let mode = pane.inner.pending_mode.get().unwrap_or(ViewMode::Preview);
+                        pane.load_note_in_mode(*id, &st, mode);
+                    }
+                    TabSource::File(p) => pane.load_file_tab(p, &st),
+                }
+                pane.inner.in_tab_op.set(false);
+                pane.persist_tabs(&st);
+            });
         let weak = Rc::downgrade(&self.inner);
         let st = state.clone();
         self.inner.tabs.connect_all_closed(move || {
@@ -680,14 +685,21 @@ impl EditorPane {
                     .ok()
                     .map(|n| (src.clone(), n.title.clone())),
                 TabSource::File(p) if p.exists() => {
-                    let t = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let t = p
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
                     Some((src.clone(), t))
                 }
                 _ => None,
             })
             .collect();
         // `active` indexes the unfiltered list; only trust it if nothing was dropped.
-        let active = if restored.len() == tokens.len() { active } else { None };
+        let active = if restored.len() == tokens.len() {
+            active
+        } else {
+            None
+        };
         self.inner.tabs.restore(&restored, active);
     }
 

@@ -229,7 +229,10 @@ pub fn apply_editor_theme(cfg: &UiConfig) {
     THEME_PROVIDER.with(|p| p.load_from_string(&scheme::chrome_css(&theme)));
 
     if let Err(e) = scheme::write_scheme_file(&theme, kind.as_str(), display_name(kind)) {
-        log::warn!("could not write GtkSourceView scheme file for {}: {e}", kind.as_str());
+        log::warn!(
+            "could not write GtkSourceView scheme file for {}: {e}",
+            kind.as_str()
+        );
     }
 
     CURRENT_THEME.with(|t| *t.borrow_mut() = theme);

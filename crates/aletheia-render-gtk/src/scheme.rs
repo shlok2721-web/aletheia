@@ -219,7 +219,10 @@ mod tests {
         // Every `<style` tag is self-closed (`/>`) — a quick sanity check
         // against a format-string typo leaving one unclosed.
         for line in xml.lines().filter(|l| l.trim_start().starts_with("<style")) {
-            assert!(line.trim_end().ends_with("/>"), "unclosed style tag: {line:?}");
+            assert!(
+                line.trim_end().ends_with("/>"),
+                "unclosed style tag: {line:?}"
+            );
         }
     }
 

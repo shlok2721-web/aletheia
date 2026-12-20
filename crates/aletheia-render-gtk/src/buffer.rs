@@ -805,7 +805,9 @@ impl Core {
         // everywhere else. `lang_tag` defaults to "" (the generic keyword
         // set in `syntax::keywords_for`) when the fence has no language.
         let trimmed = code.trim_end_matches('\n');
-        let lang_name = lang_tag.map(|l| l.trim().to_lowercase()).unwrap_or_default();
+        let lang_name = lang_tag
+            .map(|l| l.trim().to_lowercase())
+            .unwrap_or_default();
         let spans = crate::syntax::highlight(&lang_name, trimmed);
         let mut pos = 0usize;
         for span in &spans {

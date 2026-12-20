@@ -65,7 +65,8 @@ impl TabSource {
         if let Some(rest) = s.strip_prefix("note:") {
             rest.parse().ok().map(TabSource::Note)
         } else {
-            s.strip_prefix("file:").map(|rest| TabSource::File(PathBuf::from(rest)))
+            s.strip_prefix("file:")
+                .map(|rest| TabSource::File(PathBuf::from(rest)))
         }
     }
 }
@@ -305,7 +306,11 @@ impl TabBar {
     /// to a title is skipped by the caller (titles are looked up by
     /// `EditorPane` from the workspace/filesystem before calling this,
     /// since this module doesn't know about either).
-    pub fn restore(self: &Rc<Self>, sources_and_titles: &[(TabSource, String)], active: Option<usize>) {
+    pub fn restore(
+        self: &Rc<Self>,
+        sources_and_titles: &[(TabSource, String)],
+        active: Option<usize>,
+    ) {
         for (source, title) in sources_and_titles {
             self.open(source.clone(), title, false);
         }
@@ -317,7 +322,10 @@ impl TabBar {
     }
 
     pub fn parse_saved_sources(tokens: &[String]) -> Vec<TabSource> {
-        tokens.iter().filter_map(|s| TabSource::from_config_token(s)).collect()
+        tokens
+            .iter()
+            .filter_map(|s| TabSource::from_config_token(s))
+            .collect()
     }
 
     // --- widget building ----------------------------------------------
@@ -358,7 +366,9 @@ impl TabBar {
             let this = self.clone();
             let row_weak = row.downgrade();
             click.connect_released(move |_, _, _, _| {
-                let Some(row) = row_weak.upgrade() else { return };
+                let Some(row) = row_weak.upgrade() else {
+                    return;
+                };
                 if let Some(idx) = this.row_index(&row) {
                     this.activate(idx);
                 }
@@ -370,7 +380,9 @@ impl TabBar {
             let this = self.clone();
             let row_weak = row.downgrade();
             close_btn.connect_clicked(move |_| {
-                let Some(row) = row_weak.upgrade() else { return };
+                let Some(row) = row_weak.upgrade() else {
+                    return;
+                };
                 if let Some(idx) = this.row_index(&row) {
                     this.close(idx);
                 }
