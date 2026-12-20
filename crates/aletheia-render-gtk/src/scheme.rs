@@ -214,7 +214,7 @@ mod tests {
         let xml = generate_scheme_xml(&Theme::obsidian_warm(), "obsidian-warm", "Obsidian Warm");
         assert!(xml.starts_with("<?xml"));
         assert!(xml.contains(r#"id="obsidian-warm""#));
-        assert!(xml.contains(r#"foreground="#C5A3C9""#)); // keyword
+        assert!(xml.contains(r##"foreground="#C5A3C9""##)); // keyword
         assert!(xml.contains("</style-scheme>"));
         // Every `<style` tag is self-closed (`/>`) — a quick sanity check
         // against a format-string typo leaving one unclosed.
