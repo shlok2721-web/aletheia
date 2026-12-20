@@ -493,11 +493,9 @@ impl TextEditorWindow {
         let Some(doc) = self.active_doc() else {
             return false;
         };
-        let in_doc = self
-            .inner
-            .window
-            .focus()
-            .map_or(false, |w| w.is_ancestor(&doc.widget) || w == *doc.widget.upcast_ref::<gtk::Widget>());
+        let in_doc = gtk::prelude::GtkWindowExt::focus(&self.inner.window).map_or(false, |w| {
+            w.is_ancestor(&doc.widget) || w == *doc.widget.upcast_ref::<gtk::Widget>()
+        });
         in_doc && doc.disk_undo_ready(redo)
     }
 

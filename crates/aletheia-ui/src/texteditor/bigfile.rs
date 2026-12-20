@@ -102,43 +102,53 @@ pub fn read_first_chunk<R: BufRead>(r: &mut R, target: usize) -> io::Result<(Vec
     loop {
         // If the target landed exactly on a line boundary, do not read another
         // line just to discover whether the file has more content.
-        if buf.len() >= target && buf.last() == Some(&b'\n') {
-            return Ok((buf, fill_buf_retry(r)?.is_empty()));
-        }
+        let boundary = buf.len() >= target && buf.last() == Some(&b'\n');
+        let (eof, done) = fill_buf_retry(r, |available| {
+            if boundary {
+                return (0, (available.is_empty(), true));
+            }
+            if available.is_empty() {
+                return (0, (true, true));
+            }
 
-        let available = fill_buf_retry(r)?;
-        if available.is_empty() {
-            return Ok((buf, true));
-        }
+            if buf.len() < target {
+                let take = (target - buf.len()).min(available.len());
+                buf.extend_from_slice(&available[..take]);
+                return (take, (false, false));
+            }
 
-        if buf.len() < target {
-            let take = (target - buf.len()).min(available.len());
-            buf.extend_from_slice(&available[..take]);
-            r.consume(take);
-            continue;
-        }
+            // The target falls inside a line. Consume only through its next
+            // newline so the first chunk stays line-aligned and in sync.
+            if let Some(newline) = available.iter().position(|&byte| byte == b'\n') {
+                let take = newline + 1;
+                buf.extend_from_slice(&available[..take]);
+                return (take, (false, false));
+            }
 
-        // The target falls inside a line. Consume only through its next newline
-        // so the first chunk stays line-aligned and the reader stays in sync.
-        if let Some(newline) = available.iter().position(|&byte| byte == b'\n') {
-            let take = newline + 1;
-            buf.extend_from_slice(&available[..take]);
-            r.consume(take);
-            return Ok((buf, fill_buf_retry(r)?.is_empty()));
+            let take = available.len();
+            buf.extend_from_slice(available);
+            (take, (false, false))
+        })?;
+        if done {
+            return Ok((buf, eof));
         }
-
-        let take = available.len();
-        buf.extend_from_slice(available);
-        r.consume(take);
     }
 }
 
-/// Retry transient interruptions while peeking at a buffered reader.
-fn fill_buf_retry<R: BufRead>(reader: &mut R) -> io::Result<&[u8]> {
+/// Retry interruptions while processing a buffered reader slice.
+fn fill_buf_retry<R: BufRead, T>(
+    reader: &mut R,
+    mut process: impl FnMut(&[u8]) -> (usize, T),
+) -> io::Result<T> {
     loop {
         match reader.fill_buf() {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            result => return result,
+            Err(error) => return Err(error),
+            Ok(available) => {
+                let (consume, result) = process(available);
+                reader.consume(consume);
+                return Ok(result);
+            }
         }
     }
 }
