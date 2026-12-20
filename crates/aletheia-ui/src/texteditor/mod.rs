@@ -144,6 +144,9 @@ impl TextEditorWindow {
             this.inner.window.connect_destroy(move |_| {
                 if let Some(this) = Self::from_weak(&weak) {
                     this.inner.closed.set(true);
+                    for doc in this.inner.docs.borrow().values() {
+                        doc.discard_disk_undo();
+                    }
                 }
             });
         }
@@ -154,6 +157,18 @@ impl TextEditorWindow {
                     this.open_dialog();
                 }
             });
+        }
+        {
+            let weak = this.weak();
+            this.inner
+                .find_bar
+                .connect_deferred_replace(move |query, opts, replacement| {
+                    if let Some(this) = Self::from_weak(&weak) {
+                        if let Some(doc) = this.active_doc() {
+                            doc.replace_all_on_disk(query, opts, replacement);
+                        }
+                    }
+                });
         }
         this.wire_tabs();
         this.wire_keys();
@@ -344,13 +359,10 @@ impl TextEditorWindow {
         };
         if doc.is_viewing() {
             if let Some(p) = doc.preview() {
-                self.inner.find_bar.set_target(
-                    p.md.buffer(),
-                    &p.view,
-                    &p.match_tag,
-                    &p.active_tag,
-                    false,
-                );
+                self.inner
+                    .find_bar
+                    .set_target(p.md.buffer(), &p.view, &p.match_tag, &p.active_tag, false);
+                self.inner.find_bar.set_deferred_replace(false);
                 return;
             }
         }
@@ -361,6 +373,11 @@ impl TextEditorWindow {
             &doc.active_tag,
             !doc.is_loading() && doc.blocked_reason().is_none(),
         );
+        // A big file still loading can't be edited in the buffer yet, but
+        // Replace All can rewrite the file itself (Ctrl+Z undoes it).
+        self.inner
+            .find_bar
+            .set_deferred_replace(doc.is_loading() && doc.blocked_reason().is_none());
     }
 
     fn confirm_close_tab(&self, doc: Rc<Doc>) {
@@ -468,6 +485,20 @@ impl TextEditorWindow {
                 }
             },
         );
+    }
+
+    /// Should Ctrl+Z (`redo == false`) / Ctrl+Shift+Z / Ctrl+Y undo or redo a
+    /// whole-file replace? Not when focus is in the find/replace fields.
+    fn disk_swap_ready(&self, redo: bool) -> bool {
+        let Some(doc) = self.active_doc() else {
+            return false;
+        };
+        let in_doc = self
+            .inner
+            .window
+            .focus()
+            .map_or(false, |w| w.is_ancestor(&doc.widget) || w == *doc.widget.upcast_ref::<gtk::Widget>());
+        in_doc && doc.disk_undo_ready(redo)
     }
 
     fn zoom(&self, steps: i32, reset: bool) {
@@ -657,8 +688,22 @@ impl TextEditorWindow {
                 Key::Page_Down if ctrl => inner.tabs.cycle(true),
                 Key::Page_Up if ctrl => inner.tabs.cycle(false),
                 Key::g | Key::G if ctrl => this.goto_prompt(),
+                // Undo / redo of a whole-file Replace All (only when the text
+                // view has focus and its own history has nothing left).
+                Key::z | Key::Z if ctrl && this.disk_swap_ready(shift) => {
+                    if let Some(d) = this.active_doc() {
+                        d.disk_swap();
+                    }
+                }
+                Key::y | Key::Y if ctrl && this.disk_swap_ready(true) => {
+                    if let Some(d) = this.active_doc() {
+                        d.disk_swap();
+                    }
+                }
                 // Markdown: rendered view <-> coloured source.
-                Key::e | Key::E if ctrl && this.active_doc().is_some_and(|d| d.is_markdown()) => {
+                Key::e | Key::E
+                    if ctrl && this.active_doc().map_or(false, |d| d.is_markdown()) =>
+                {
                     if let Some(d) = this.active_doc() {
                         d.toggle_mode();
                         d.focus();
@@ -686,7 +731,7 @@ impl TextEditorWindow {
                 Key::Escape
                     if this
                         .active_doc()
-                        .is_some_and(|d| d.is_markdown() && !d.is_viewing() && !d.is_loading()) =>
+                        .map_or(false, |d| d.is_markdown() && !d.is_viewing() && !d.is_loading()) =>
                 {
                     if let Some(d) = this.active_doc() {
                         d.set_view_wanted(true);
@@ -697,7 +742,7 @@ impl TextEditorWindow {
                 // Rendered view: Home/End jump to the top/bottom of the document.
                 Key::Home | Key::End
                     if !inner.find_bar.is_open()
-                        && this.active_doc().is_some_and(|d| d.is_viewing()) =>
+                        && this.active_doc().map_or(false, |d| d.is_viewing()) =>
                 {
                     if let Some(d) = this.active_doc() {
                         d.jump_to_edge(key == Key::End);

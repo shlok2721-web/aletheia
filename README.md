@@ -60,14 +60,15 @@ Ctrl+Tab switch, Ctrl+G go to line or `75%`, Ctrl+F / Ctrl+H find / replace.
 ## Running tests
 
 ```sh
-cargo test --workspace
+cargo test --workspace --all-targets --all-features
 ```
 
-`aletheia-core`, `aletheia-markdown`, and `aletheia-storage` have real unit
-test coverage and need no display server. `aletheia-render-gtk` and
-`aletheia-ui` do not have `#[test]`s that construct real GTK objects (see
-`aletheia-render-gtk/src/lib.rs`'s module docs for why) — verifying those
-crates currently means running the app and looking at it.
+The workspace's data, parsing, storage, rendering helpers, UI helpers, and
+text editor's chunk planner / worker-channel handling have unit tests that do
+not require a display server. The GTK-bound parts of `aletheia-render-gtk`
+and `aletheia-ui` deliberately avoid constructing GTK widgets in unit tests
+(see `aletheia-render-gtk/src/lib.rs`); widget integration and visual behavior
+still need to be checked by running the app.
 
 ## Workspace layout
 

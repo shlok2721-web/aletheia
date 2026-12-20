@@ -16,7 +16,7 @@
 //!    so scrolling or jumping somewhere makes that spot load right away while
 //!    the rest keeps filling in behind it.
 
-use std::io::{self, Read};
+use std::io::{self, BufRead, Read};
 
 /// Files up to this size are simply read in one go.
 pub const SMALL_FILE_BYTES: u64 = 1024 * 1024;
@@ -92,33 +92,55 @@ pub fn count_newlines(bytes: &[u8]) -> usize {
     bytes.iter().filter(|&&b| b == b'\n').count()
 }
 
-/// Read the first piece of a file: about `target` bytes, cut after the last
-/// newline read (a line longer than `target` is read to its end). Returns the
-/// bytes and whether the end of the file was reached.
-pub fn read_first_chunk<R: Read>(r: &mut R, target: usize) -> io::Result<(Vec<u8>, bool)> {
-    let mut buf = Vec::with_capacity(target + 4096);
-    let mut eof = false;
+/// Read at least `target` bytes, then finish the current line without pulling
+/// any bytes from the following line into the returned chunk. A line longer
+/// than `target` is therefore read to its next newline (or EOF). Returns the
+/// bytes and whether EOF is already at the returned boundary.
+pub fn read_first_chunk<R: BufRead>(r: &mut R, target: usize) -> io::Result<(Vec<u8>, bool)> {
+    let mut buf = Vec::with_capacity(target.saturating_add(4096));
+
     loop {
-        let want = if buf.len() < target {
-            target - buf.len()
-        } else {
-            64 * 1024
-        };
-        let n = r.by_ref().take(want as u64).read_to_end(&mut buf)?;
-        if n < want {
-            eof = true;
-            break;
+        // If the target landed exactly on a line boundary, do not read another
+        // line just to discover whether the file has more content.
+        if buf.len() >= target && buf.last() == Some(&b'\n') {
+            return Ok((buf, fill_buf_retry(r)?.is_empty()));
         }
-        if buf.len() >= target && buf.contains(&b'\n') {
-            break;
+
+        let available = fill_buf_retry(r)?;
+        if available.is_empty() {
+            return Ok((buf, true));
+        }
+
+        if buf.len() < target {
+            let take = (target - buf.len()).min(available.len());
+            buf.extend_from_slice(&available[..take]);
+            r.consume(take);
+            continue;
+        }
+
+        // The target falls inside a line. Consume only through its next newline
+        // so the first chunk stays line-aligned and the reader stays in sync.
+        if let Some(newline) = available.iter().position(|&byte| byte == b'\n') {
+            let take = newline + 1;
+            buf.extend_from_slice(&available[..take]);
+            r.consume(take);
+            return Ok((buf, fill_buf_retry(r)?.is_empty()));
+        }
+
+        let take = available.len();
+        buf.extend_from_slice(available);
+        r.consume(take);
+    }
+}
+
+/// Retry transient interruptions while peeking at a buffered reader.
+fn fill_buf_retry<R: BufRead>(reader: &mut R) -> io::Result<&[u8]> {
+    loop {
+        match reader.fill_buf() {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            result => return result,
         }
     }
-    if !eof {
-        if let Some(p) = buf.iter().rposition(|&b| b == b'\n') {
-            buf.truncate(p + 1);
-        }
-    }
-    Ok((buf, eof))
 }
 
 /// Scan `r` (positioned at `start_offset`, which is the start of line
@@ -265,9 +287,12 @@ mod tests {
     fn first_chunk_reads_through_a_long_line() {
         let mut data = vec![b'x'; 5000];
         data.extend_from_slice(b"\nrest\n");
-        let (first, eof) = read_first_chunk(&mut Cursor::new(&data), 100).unwrap();
-        assert!(!eof);
+        let mut cursor = Cursor::new(&data);
+        let (first, eof) = read_first_chunk(&mut cursor, 100).unwrap();
+
         assert_eq!(first.len(), 5001);
+        assert!(!eof);
+        assert_eq!(cursor.position(), 5001);
     }
 
     #[test]
@@ -289,6 +314,199 @@ mod tests {
     }
 
     #[test]
+    fn empty_and_single_line_files_are_indexed_without_losing_bytes() {
+        let empty = build_index(Cursor::new(b""), 0, 0, 16).unwrap();
+        assert!(empty.is_empty());
+        assert_eq!(ChunkIndex::new(empty).total_lines(), 1);
+
+        let data = b"a single line without a newline";
+        let chunks = build_index(Cursor::new(data), 0, 0, 4).unwrap();
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0].offset, 0);
+        assert_eq!(chunks[0].len, data.len());
+        assert_eq!(chunks[0].newlines, 0);
+        assert_eq!(ChunkIndex::new(chunks).total_lines(), 1);
+    }
+
+    #[test]
+    fn chunk_layout_is_lossless_for_many_target_sizes() {
+        let mut data = Vec::new();
+        for line in 0..500 {
+            let text = format!("line {line}: {}\r\n", "x".repeat(line % 37));
+            data.extend_from_slice(text.as_bytes());
+        }
+
+        for target in 1..96 {
+            let chunks = build_index(Cursor::new(&data), 17, 8, target).unwrap();
+            let mut reconstructed = Vec::with_capacity(data.len());
+            let mut expected_offset = 17u64;
+            let mut expected_line = 8usize;
+
+            for (i, chunk) in chunks.iter().enumerate() {
+                assert_eq!(chunk.offset, expected_offset);
+                assert_eq!(chunk.first_line, expected_line);
+
+                let start = (chunk.offset - 17) as usize;
+                let end = start + chunk.len;
+                reconstructed.extend_from_slice(&data[start..end]);
+                expected_offset += chunk.len as u64;
+                expected_line += chunk.newlines;
+
+                if i + 1 < chunks.len() {
+                    assert_eq!(data[end - 1], b'\n');
+                }
+            }
+
+            assert_eq!(reconstructed, data);
+            assert_eq!(expected_offset, 17 + data.len() as u64);
+            assert_eq!(expected_line, 8 + count_newlines(&data));
+        }
+    }
+
+    #[test]
+    fn index_respects_nonzero_start_offset_and_line() {
+        let rest = b"two\nthree\nfour";
+        let chunks = build_index(Cursor::new(rest), 123, 42, 4).unwrap();
+
+        assert_eq!(chunks.first().unwrap().offset, 123);
+        assert_eq!(chunks.first().unwrap().first_line, 42);
+        assert_eq!(
+            chunks.iter().map(|chunk| chunk.len).sum::<usize>(),
+            rest.len()
+        );
+        assert_eq!(chunks.last().unwrap().first_line, 44);
+    }
+
+    #[test]
+    fn index_handles_short_reads_and_newlines_at_read_boundaries() {
+        struct ShortReader {
+            inner: Cursor<Vec<u8>>,
+            max_read: usize,
+        }
+
+        impl Read for ShortReader {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                let limit = buf.len().min(self.max_read);
+                self.inner.read(&mut buf[..limit])
+            }
+        }
+
+        let data = b"alpha\nbeta\ngamma\ndelta".to_vec();
+        let reader = ShortReader {
+            inner: Cursor::new(data.clone()),
+            max_read: 3,
+        };
+        let chunks = build_index(reader, 7, 9, 5).unwrap();
+
+        assert_eq!(
+            chunks.iter().map(|chunk| chunk.len).sum::<usize>(),
+            data.len()
+        );
+        assert_eq!(
+            chunks.iter().map(|chunk| chunk.newlines).sum::<usize>(),
+            3
+        );
+        assert_eq!(chunks.first().unwrap().first_line, 9);
+        assert_eq!(chunks.last().unwrap().first_line, 12);
+    }
+
+    #[test]
+    fn first_chunk_handles_empty_input_and_small_files() {
+        let (empty, eof) = read_first_chunk(&mut Cursor::new(b""), 32).unwrap();
+        assert!(empty.is_empty());
+        assert!(eof);
+
+        let data = b"one\ntwo";
+        let (first, eof) = read_first_chunk(&mut Cursor::new(data), 32).unwrap();
+        assert_eq!(first.as_slice(), &data[..]);
+        assert!(eof);
+    }
+
+    #[test]
+    fn first_chunk_stops_at_the_next_line_and_reports_eof_at_that_boundary() {
+        let mut with_more = Cursor::new(&b"long first line\nsecond line\n"[..]);
+        let (first, eof) = read_first_chunk(&mut with_more, 4).unwrap();
+        assert_eq!(first.as_slice(), &b"long first line\n"[..]);
+        assert!(!eof);
+        assert_eq!(with_more.position(), first.len() as u64);
+
+        let mut exact_file = Cursor::new(&b"one line\n"[..]);
+        let (first, eof) = read_first_chunk(&mut exact_file, 9).unwrap();
+        assert_eq!(first.as_slice(), &b"one line\n"[..]);
+        assert!(eof);
+        assert_eq!(exact_file.position(), first.len() as u64);
+    }
+
+    #[test]
+    fn first_chunk_retries_interrupted_buffer_reads() {
+        struct InterruptedOnce<R> {
+            inner: R,
+            interrupted: bool,
+        }
+
+        impl<R: Read> Read for InterruptedOnce<R> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                self.inner.read(buf)
+            }
+        }
+
+        impl<R: BufRead> BufRead for InterruptedOnce<R> {
+            fn fill_buf(&mut self) -> io::Result<&[u8]> {
+                if !self.interrupted {
+                    self.interrupted = true;
+                    return Err(io::Error::from(io::ErrorKind::Interrupted));
+                }
+                self.inner.fill_buf()
+            }
+
+            fn consume(&mut self, amount: usize) {
+                self.inner.consume(amount);
+            }
+        }
+
+        let mut reader = InterruptedOnce {
+            inner: Cursor::new(b"first line\nsecond line\n".to_vec()),
+            interrupted: false,
+        };
+        let (first, eof) = read_first_chunk(&mut reader, 3).unwrap();
+
+        assert_eq!(first.as_slice(), &b"first line\n"[..]);
+        assert!(!eof);
+    }
+
+    #[test]
+    fn first_chunk_keeps_only_complete_lines_when_target_splits_a_line() {
+        let mut data = Vec::new();
+        for _ in 0..10_000 {
+            data.extend_from_slice(b"first\nsecond line\nthird\n");
+        }
+
+        for target in [1, 5, 6, 7, 17, 20, 31, 64 * 1024, 64 * 1024 + 5] {
+            let (first, eof) = read_first_chunk(&mut Cursor::new(&data), target).unwrap();
+            assert!(!first.is_empty());
+            assert_eq!(first.last(), Some(&b'\n'));
+            assert!(data.starts_with(&first));
+            assert!(first.len() <= target + 64 * 1024);
+            assert!(!eof);
+        }
+    }
+
+    #[test]
+    fn chunk_for_line_handles_empty_index_and_chunk_boundaries() {
+        let empty = ChunkIndex::default();
+        assert_eq!(empty.chunk_for_line(0), 0);
+
+        let data = b"a\nb\nc\nd\n";
+        let index = ChunkIndex::new(build_index(Cursor::new(data), 0, 0, 2).unwrap());
+        for (i, chunk) in (0..index.len()).map(|i| (i, index.get(i).unwrap())) {
+            assert_eq!(index.chunk_for_line(chunk.first_line), i);
+            if i + 1 < index.len() {
+                assert_eq!(index.chunk_for_line(chunk.first_line + chunk.newlines), i + 1);
+            }
+        }
+    }
+
+    #[test]
     fn pick_next_prefers_visible_then_nearest() {
         use ChunkState::*;
         let mut s = vec![Loaded, Pending, Pending, Pending, Pending, Pending];
@@ -301,5 +519,16 @@ mod tests {
         // chunks without a placeholder yet are not eligible
         assert_eq!(pick_next(&[Loaded, Pending, Pending], 0, 0, 1), None);
         assert_eq!(pick_next(&[Loaded, Loaded], 0, 0, 2), None);
+    }
+
+    #[test]
+    fn pick_next_clamps_out_of_range_and_reversed_viewports() {
+        use ChunkState::*;
+        let states = [Loaded, Loaded, Pending, Requested];
+
+        assert_eq!(pick_next(&states, 99, 99, states.len()), Some(2));
+        assert_eq!(pick_next(&states, 3, 1, states.len()), Some(2));
+        assert_eq!(pick_next(&states, 0, 0, 2), None);
+        assert_eq!(pick_next(&states, 0, 0, 0), None);
     }
 }

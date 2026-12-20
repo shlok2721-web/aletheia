@@ -522,10 +522,7 @@ impl FindBar {
         // replace — from either the find or the replace field.
         for (entry, in_replace) in [
             (self.inner.find_entry.clone().upcast::<gtk::Widget>(), false),
-            (
-                self.inner.replace_entry.clone().upcast::<gtk::Widget>(),
-                true,
-            ),
+            (self.inner.replace_entry.clone().upcast::<gtk::Widget>(), true),
         ] {
             let keys = gtk::EventControllerKey::new();
             keys.set_propagation_phase(gtk::PropagationPhase::Capture);

@@ -33,10 +33,12 @@ use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const TICK_MS: u64 = 12;
@@ -102,6 +104,78 @@ enum Step {
     Done,
     Fail(String),
     Gone,
+}
+
+/// Bytes processed per step of a streaming Replace All.
+const REPLACE_BLOCK: usize = 8 * 1024 * 1024;
+
+/// The pre-replace file, kept next to the original so Ctrl+Z / Ctrl+Shift+Z can
+/// swap the two (a same-directory rename: instant, even for many GB).
+struct DiskUndo {
+    backup: PathBuf,
+    /// `true` while the backup holds the *replaced* text (i.e. after an undo).
+    undone: bool,
+}
+
+/// `/dir/.name.<tag>` next to `path` (same filesystem, so renames are atomic).
+fn sibling(path: &Path, tag: &str) -> PathBuf {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    path.with_file_name(format!(".{name}.{tag}"))
+}
+
+/// Stream `src` into `dst` replacing every match, block by block (blocks end
+/// right after a newline, so no match spans two blocks). Returns the number of
+/// replacements. Runs on a worker thread; memory use is one block.
+fn stream_replace(
+    src: &Path,
+    dst: &Path,
+    matcher: &crate::search::Matcher,
+    replacement: &str,
+    progress: &AtomicU64,
+) -> io::Result<usize> {
+    let mut input = File::open(src)?;
+    let mut out = BufWriter::with_capacity(1 << 20, File::create(dst)?);
+    if let Ok(meta) = std::fs::metadata(src) {
+        let _ = std::fs::set_permissions(dst, meta.permissions());
+    }
+    let mut block = vec![0u8; REPLACE_BLOCK];
+    let mut carry: Vec<u8> = Vec::new();
+    let mut total = 0usize;
+    loop {
+        let n = input.read(&mut block)?;
+        let eof = n == 0;
+        carry.extend_from_slice(&block[..n]);
+        let cut = if eof {
+            carry.len()
+        } else {
+            match carry.iter().rposition(|&b| b == b'\n') {
+                Some(i) => i + 1,
+                None => continue, // a line longer than the block: keep reading
+            }
+        };
+        if cut > 0 {
+            let text = std::str::from_utf8(&carry[..cut]).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "the file is not valid UTF-8")
+            })?;
+            match matcher.replace_all(text, replacement) {
+                Some((new, n)) => {
+                    out.write_all(new.as_bytes())?;
+                    total += n;
+                }
+                None => out.write_all(&carry[..cut])?,
+            }
+            carry.drain(..cut);
+            progress.fetch_add(cut as u64, Ordering::Relaxed);
+        }
+        if eof {
+            break;
+        }
+    }
+    out.flush()?;
+    Ok(total)
 }
 
 /// The rendered side of a Markdown document.
@@ -206,6 +280,10 @@ pub struct Doc {
     want_view: Cell<bool>,
     /// The rendered view is what is actually showing right now.
     viewing: Cell<bool>,
+    /// Transient status text (replace progress / result).
+    note: RefCell<Option<String>>,
+    replacing: Cell<bool>,
+    disk_undo: RefCell<Option<DiskUndo>>,
     /// The buffer changed since the preview was last rendered.
     preview_stale: Rc<Cell<bool>>,
     preview_rendered: Cell<bool>,
@@ -320,6 +398,9 @@ impl Doc {
             preview,
             viewing: Cell::new(false),
             preview_stale,
+            note: RefCell::new(None),
+            replacing: Cell::new(false),
+            disk_undo: RefCell::new(None),
             preview_rendered: Cell::new(false),
             hook,
             suppress,
@@ -412,9 +493,17 @@ impl Doc {
         if let Some(b) = self.blocked.borrow().as_ref() {
             return Some(b.clone());
         }
+        let note = self.note.borrow().clone();
         if self.loading.get() {
             let pct = (self.progress.get() * 100.0).floor() as u32;
-            return Some(format!("Loading {pct}% · read-only until loaded"));
+            let base = format!("Loading {pct}% · read-only until loaded");
+            return Some(match note {
+                Some(n) => format!("{n}  ·  {base}"),
+                None => base,
+            });
+        }
+        if let Some(n) = note {
+            return Some(n);
         }
         if self.preview.is_some() {
             return Some(if self.viewing.get() {
@@ -500,9 +589,9 @@ impl Doc {
         let was_viewing = self.viewing.get();
         if show_view {
             if self.preview_stale.replace(false) {
-                let text =
-                    self.buffer
-                        .text(&self.buffer.start_iter(), &self.buffer.end_iter(), false);
+                let text = self
+                    .buffer
+                    .text(&self.buffer.start_iter(), &self.buffer.end_iter(), false);
                 let frac = self.top_fraction();
                 if self.preview_rendered.replace(true) {
                     p.md.render_at(&text, frac);
@@ -564,11 +653,12 @@ impl Doc {
             return;
         }
 
-        let mut file = match File::open(&self.path) {
+        let file = match File::open(&self.path) {
             Ok(f) => f,
             Err(e) => return self.fail(format!("Could not open {}: {e}", self.path.display())),
         };
-        let (first, eof) = match bigfile::read_first_chunk(&mut file, bigfile::FIRST_CHUNK_BYTES) {
+        let mut reader = BufReader::new(file);
+        let (first, eof) = match bigfile::read_first_chunk(&mut reader, bigfile::FIRST_CHUNK_BYTES) {
             Ok(r) => r,
             Err(e) => return self.fail(format!("Could not read {}: {e}", self.path.display())),
         };
@@ -579,7 +669,7 @@ impl Doc {
             self.finish();
             return;
         }
-        drop(file);
+        drop(reader);
 
         let first_chunk = Chunk {
             offset: 0,
@@ -728,10 +818,19 @@ impl Doc {
         };
         let started = Instant::now();
 
-        // 1. messages from the worker threads
-        loop {
-            match l.rx.try_recv() {
-                Ok(Msg::Index(Ok(rest))) => {
+        // 1. messages from the worker threads. An empty queue is normal;
+        //    a disconnected channel means every worker has exited, so waiting
+        //    for another tick would leave this document loading forever.
+        let mut messages = Vec::new();
+        if drain_available(&l.rx, &mut messages).is_err() {
+            return Step::Fail(format!(
+                "The background file loader stopped unexpectedly for {}",
+                self.path.display()
+            ));
+        }
+        for msg in messages {
+            match msg {
+                Msg::Index(Ok(rest)) => {
                     let mut all = Vec::with_capacity(rest.len() + 1);
                     all.push(l.first);
                     all.extend(rest);
@@ -741,20 +840,19 @@ impl Doc {
                     l.index = ChunkIndex::new(all);
                     l.have_index = true;
                 }
-                Ok(Msg::Index(Err(e))) => {
+                Msg::Index(Err(e)) => {
                     return Step::Fail(format!("Could not index {}: {e}", self.path.display()))
                 }
-                Ok(Msg::Chunk(idx, Ok(data))) => {
+                Msg::Chunk(idx, Ok(data)) => {
                     l.in_flight = l.in_flight.saturating_sub(1);
                     l.ready.push_back((idx, data));
                 }
-                Ok(Msg::Chunk(_, Err(e))) => {
+                Msg::Chunk(_, Err(e)) => {
                     return Step::Fail(format!(
                         "Could not read {} (changed on disk?): {e}",
                         self.path.display()
                     ))
                 }
-                Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
             }
         }
 
@@ -970,10 +1068,219 @@ impl Doc {
             .text(&self.buffer.start_iter(), &self.buffer.end_iter(), false);
         std::fs::write(&self.path, text.as_str())
             .map_err(|e| format!("Could not save {}: {e}", self.path.display()))?;
+        // The file now holds edits the backup doesn't know about.
+        self.discard_disk_undo();
         if self.dirty.replace(false) {
             (self.hook)(&self.path, DocEvent::Dirty(false));
         }
         Ok(())
+    }
+
+    // --- whole-file Replace All for files that are still loading -------------
+
+    fn set_note(&self, note: Option<String>) {
+        *self.note.borrow_mut() = note;
+        (self.hook)(&self.path, DocEvent::Progress);
+    }
+
+    /// Show `msg` for a few seconds.
+    fn flash(self: &Rc<Self>, msg: String) {
+        self.set_note(Some(msg.clone()));
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_seconds_local_once(8, move || {
+            if let Some(doc) = weak.upgrade() {
+                if doc.note.borrow().as_deref() == Some(msg.as_str()) {
+                    doc.set_note(None);
+                }
+            }
+        });
+    }
+
+    /// Replace All for a big file that is not fully in the buffer: stream the
+    /// *file* through the matcher on a worker thread, swap the result in
+    /// (keeping the original as a hidden sibling for Ctrl+Z) and reload.
+    pub fn replace_all_on_disk(
+        self: &Rc<Self>,
+        query: String,
+        opts: crate::search::SearchOptions,
+        replacement: String,
+    ) {
+        if self.replacing.get() {
+            return;
+        }
+        if let Some(b) = self.blocked.borrow().clone() {
+            self.flash(b);
+            return;
+        }
+        let matcher = match crate::search::Matcher::new(&query, &opts) {
+            Ok(m) => m,
+            Err(e) => {
+                self.flash(format!("Invalid pattern: {e}"));
+                return;
+            }
+        };
+        self.replacing.set(true);
+        let path = self.path.clone();
+        let tmp = sibling(&path, "aletheia-replace");
+        let total = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0).max(1);
+        let progress = Arc::new(AtomicU64::new(0));
+        let (tx, rx) = mpsc::channel::<io::Result<usize>>();
+        {
+            let (path, tmp, progress) = (path, tmp.clone(), progress.clone());
+            std::thread::spawn(move || {
+                let res = stream_replace(&path, &tmp, &matcher, &replacement, &progress);
+                if !matches!(res, Ok(n) if n > 0) {
+                    let _ = std::fs::remove_file(&tmp);
+                }
+                let _ = tx.send(res);
+            });
+        }
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local(Duration::from_millis(100), move || {
+            let Some(doc) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            match rx.try_recv() {
+                Ok(res) => {
+                    doc.finish_disk_replace(res, &tmp);
+                    glib::ControlFlow::Break
+                }
+                Err(TryRecvError::Empty) => {
+                    let pct = progress.load(Ordering::Relaxed) * 100 / total;
+                    doc.set_note(Some(format!("Replacing on disk… {pct}%")));
+                    glib::ControlFlow::Continue
+                }
+                Err(TryRecvError::Disconnected) => {
+                    doc.replacing.set(false);
+                    doc.flash("Replace stopped unexpectedly".into());
+                    glib::ControlFlow::Break
+                }
+            }
+        });
+    }
+
+    fn finish_disk_replace(self: &Rc<Self>, res: io::Result<usize>, tmp: &Path) {
+        self.replacing.set(false);
+        match res {
+            Err(e) => self.flash(format!("Replace failed: {e}")),
+            Ok(0) => self.flash("No matches in the file".into()),
+            Ok(_) if self.dirty.get() => {
+                // The file finished loading and was edited while we were
+                // streaming: swapping the disk file would drop those edits.
+                let _ = std::fs::remove_file(tmp);
+                self.flash("Edited while replacing: save or undo your edits, then retry".into());
+            }
+            Ok(n) => {
+                let backup = sibling(&self.path, "aletheia-undo");
+                if let Err(e) = std::fs::rename(&self.path, &backup) {
+                    let _ = std::fs::remove_file(tmp);
+                    self.flash(format!("Could not replace: {e}"));
+                    return;
+                }
+                if let Err(e) = std::fs::rename(tmp, &self.path) {
+                    let _ = std::fs::rename(&backup, &self.path);
+                    self.flash(format!("Could not replace: {e}"));
+                    return;
+                }
+                *self.disk_undo.borrow_mut() = Some(DiskUndo {
+                    backup,
+                    undone: false,
+                });
+                self.flash(format!(
+                    "Replaced {n} match{} · Ctrl+Z undoes",
+                    if n == 1 { "" } else { "es" }
+                ));
+                self.reload();
+            }
+        }
+    }
+
+    /// Ctrl+Z (`redo == false`) / Ctrl+Shift+Z (`true`) should be handled by
+    /// [`disk_swap`](Self::disk_swap): the whole-file replace is the next
+    /// thing to undo/redo (the buffer's own undo history is empty/exhausted).
+    pub fn disk_undo_ready(&self, redo: bool) -> bool {
+        if self.replacing.get() {
+            return false;
+        }
+        match self.disk_undo.borrow().as_ref() {
+            Some(u) if redo => u.undone && !self.buffer.can_redo(),
+            Some(u) => !u.undone && !self.buffer.can_undo(),
+            None => false,
+        }
+    }
+
+    /// Swap the file with its backup (undo <-> redo of a whole-file replace)
+    /// and reload the view from it.
+    pub fn disk_swap(self: &Rc<Self>) {
+        let Some((backup, undone)) = self
+            .disk_undo
+            .borrow()
+            .as_ref()
+            .map(|u| (u.backup.clone(), u.undone))
+        else {
+            return;
+        };
+        let swap = sibling(&self.path, "aletheia-swap");
+        let moved = std::fs::rename(&self.path, &swap).and_then(|_| {
+            std::fs::rename(&backup, &self.path).map_err(|e| {
+                let _ = std::fs::rename(&swap, &self.path);
+                e
+            })
+        });
+        if let Err(e) = moved {
+            self.flash(format!("Could not undo: {e}"));
+            return;
+        }
+        if let Err(e) = std::fs::rename(&swap, &backup) {
+            log::warn!("could not finish swap for {}: {e}", self.path.display());
+        }
+        if let Some(u) = self.disk_undo.borrow_mut().as_mut() {
+            u.undone = !undone;
+        }
+        self.flash(
+            if undone {
+                "Redone · Ctrl+Z undoes"
+            } else {
+                "Undone · Ctrl+Shift+Z redoes"
+            }
+            .into(),
+        );
+        self.reload();
+    }
+
+    /// Forget the backup (file saved with edits, tab closed, app closing).
+    pub fn discard_disk_undo(&self) {
+        if let Some(u) = self.disk_undo.borrow_mut().take() {
+            let _ = std::fs::remove_file(&u.backup);
+        }
+    }
+
+    /// Throw away the buffer and load the file again from disk, keeping the
+    /// reader's place. Used after the file was rewritten on disk.
+    fn reload(self: &Rc<Self>) {
+        self.restore.set(self.saved_position());
+        self.suppress.set(true);
+        // Turning undo off also clears the history: the new text is the
+        // baseline (whole-file undo is the backup's job).
+        self.buffer.set_enable_undo(false);
+        self.buffer.set_text("");
+        self.suppress.set(false);
+        *self.loader.borrow_mut() = None;
+        *self.pending_jump.borrow_mut() = None;
+        self.jump_focus.set(None);
+        self.last_jump_top.set(None);
+        self.loading.set(false);
+        self.preview_stale.set(true);
+        if self.dirty.replace(false) {
+            (self.hook)(&self.path, DocEvent::Dirty(false));
+        }
+        self.load();
+    }
+}
+
+impl Drop for Doc {
+    fn drop(&mut self) {
+        self.discard_disk_undo();
     }
 }
 
@@ -985,6 +1292,56 @@ fn jump_lines(j: Jump, total_lines: usize) -> (usize, usize) {
                 ((total_lines.saturating_sub(1)) as f64 * f.clamp(0.0, 1.0)).round() as usize;
             (line, line)
         }
+    }
+}
+
+/// Move all currently queued worker messages into `out`.
+///
+/// `Empty` means the workers are still connected and may send more later;
+/// `Disconnected` means there will never be another message and the caller
+/// must stop waiting for progress.
+fn drain_available<T>(rx: &Receiver<T>, out: &mut Vec<T>) -> Result<(), TryRecvError> {
+    loop {
+        match rx.try_recv() {
+            Ok(message) => out.push(message),
+            Err(TryRecvError::Empty) => return Ok(()),
+            Err(TryRecvError::Disconnected) => return Err(TryRecvError::Disconnected),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::drain_available;
+    use std::sync::mpsc;
+
+    #[test]
+    fn empty_but_connected_channel_is_not_a_failure() {
+        let (_tx, rx) = mpsc::channel::<u8>();
+        let mut messages = Vec::new();
+
+        assert!(drain_available(&rx, &mut messages).is_ok());
+        assert!(messages.is_empty());
+    }
+
+    #[test]
+    fn drains_all_queued_messages() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(10).unwrap();
+        tx.send(20).unwrap();
+        let mut messages = Vec::new();
+
+        assert!(drain_available(&rx, &mut messages).is_ok());
+        assert_eq!(messages, vec![10, 20]);
+    }
+
+    #[test]
+    fn disconnected_channel_is_reported() {
+        let (tx, rx) = mpsc::channel::<u8>();
+        drop(tx);
+        let mut messages = Vec::new();
+
+        assert!(drain_available(&rx, &mut messages).is_err());
     }
 }
 

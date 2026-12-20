@@ -113,12 +113,13 @@ fn main() -> glib::ExitCode {
     // One editor window (tabs, colours, big-file loading, rendered Markdown)
     // shared by `--text-editor` and by plain file opening. Rebuilt if the user
     // closed it, because a destroyed GtkWindow cannot be shown again.
-    let editor: Rc<RefCell<Option<Rc<aletheia_ui::texteditor::TextEditorWindow>>>> = Rc::default();
+    let editor: Rc<RefCell<Option<Rc<aletheia_ui::texteditor::TextEditorWindow>>>> =
+        Rc::default();
     let get_editor = {
         let editor = editor.clone();
         move |app: &gtk::Application| {
             let mut slot = editor.borrow_mut();
-            if slot.as_ref().is_some_and(|e| e.is_closed()) {
+            if slot.as_ref().map_or(false, |e| e.is_closed()) {
                 *slot = None;
             }
             slot.get_or_insert_with(|| aletheia_ui::texteditor::TextEditorWindow::new(app))
