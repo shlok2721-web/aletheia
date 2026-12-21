@@ -1394,7 +1394,6 @@ impl EditorPane {
         self.inner.preview_view.add_controller(preview_keys);
     }
 
-
     // --- toolbar ----------------------------------------------------------
 
     fn wire_toolbar(&self) {

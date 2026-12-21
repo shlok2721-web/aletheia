@@ -134,8 +134,7 @@ pub fn continue_list(buf: &gtk::TextBuffer, view: &gtk::TextView) -> bool {
 
     let insert = format!("\n{}{}", prefix.indent, prefix.next_marker());
     buf.insert_at_cursor(&insert);
-    view
-        .scroll_mark_onscreen(&buf.get_insert());
+    view.scroll_mark_onscreen(&buf.get_insert());
     true
 }
 
@@ -294,7 +293,9 @@ pub fn shift_line(buf: &gtk::TextBuffer, view: &gtk::TextView, indent: bool) {
 /// when nothing looked like a table, so the shortcut never leaks through).
 pub fn convert_to_table(buf: &gtk::TextBuffer, view: &gtk::TextView) -> bool {
     use aletheia_markdown::table_edit::{aligned_region, convert_aligned};
-    let text = buf.text(&buf.start_iter(), &buf.end_iter(), false).to_string();
+    let text = buf
+        .text(&buf.start_iter(), &buf.end_iter(), false)
+        .to_string();
     let lines: Vec<&str> = text.split('\n').collect();
     let (first, last) = if let Some((s, e)) = buf.selection_bounds() {
         let last = if e.starts_line() && e.line() > s.line() {

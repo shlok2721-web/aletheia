@@ -494,7 +494,9 @@ impl Doc {
 
         self.view.insert_action_group("al-view-mode", Some(&group));
         self.view.set_extra_menu(Some(&menu));
-        preview.view.insert_action_group("al-view-mode", Some(&group));
+        preview
+            .view
+            .insert_action_group("al-view-mode", Some(&group));
         preview.view.set_extra_menu(Some(&menu));
     }
 

@@ -135,7 +135,10 @@ pub const GROUPS: &[Group] = &[
                 "Replace current / replace all (in the replace field)",
                 &["Enter", "Ctrl Enter"],
             ),
-            s("Jump to start / end of document (rendered view)", &["Home", "End"]),
+            s(
+                "Jump to start / end of document (rendered view)",
+                &["Home", "End"],
+            ),
             s("Show keyboard shortcuts", &["Ctrl /", "Ctrl ?"]),
             s("Toggle fullscreen", &["F11"]),
         ],
