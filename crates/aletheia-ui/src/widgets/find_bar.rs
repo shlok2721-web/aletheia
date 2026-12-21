@@ -24,6 +24,8 @@ use gtk::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+type DeferredReplaceHandler = Rc<dyn Fn(String, SearchOptions, String)>;
+
 #[derive(Clone)]
 struct Target {
     buffer: gtk::TextBuffer,
@@ -69,7 +71,7 @@ struct Inner {
     /// Big file that is still loading: Replace All is handed to the owner
     /// (it rewrites the file on disk) instead of editing the buffer.
     deferred: Cell<bool>,
-    deferred_handler: RefCell<Option<Rc<dyn Fn(String, SearchOptions, String)>>>,
+    deferred_handler: RefCell<Option<DeferredReplaceHandler>>,
     painted: Cell<(i32, i32)>,
     painted_active: Cell<(i32, i32)>,
     /// Set while we are opening/closing or applying a replace, so the
