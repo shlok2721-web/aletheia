@@ -98,6 +98,8 @@ window.al-window selection,
   letter-spacing: 0.01em;
   color: @al_text;
   font-size: 10.5pt;
+  /* Bound the large PNG's natural size; its aspect ratio renders it at 60x20. */
+  -gtk-icon-size: 60px;
 }
 
 .al-version-badge {

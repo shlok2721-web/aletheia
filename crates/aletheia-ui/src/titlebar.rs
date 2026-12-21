@@ -69,9 +69,8 @@ impl Titlebar {
         handle_inner.append(&logo);
 
         // The "ALETHEIA" wordmark graphic in place of a plain text label.
-        // The source asset is capped at 256px wide (plenty crisp on a 4K
-        // display; the titlebar itself is far smaller), so it's just
-        // scaled down here to the titlebar's actual height.
+        // Its 256x85 source is bounded by the titlebar CSS to 60x60, keeping
+        // the intrinsic size compact while preserving the image's aspect.
         let title = Picture::for_resource(aletheia_icons::WORDMARK_RESOURCE);
         title.set_content_fit(gtk::ContentFit::Contain);
         title.set_can_shrink(true);
@@ -188,8 +187,8 @@ impl Titlebar {
 /// (i.e. just under the top bar). Dragging it up/down resizes the top bar;
 /// the new height is applied live and saved to `ui.conf` on release.
 ///
-/// The pointer position is tracked in *window* coordinates: the strip itself
-/// moves while the bar grows, which would make plain drag offsets drift.
+/// The gesture offset is relative to its start point, so moving the strip as
+/// the bar resizes must not be counted as additional pointer movement.
 pub fn height_grip(state: &crate::state::SharedState) -> gtk::Widget {
     use crate::config::{MAX_TOPBAR_HEIGHT, MIN_TOPBAR_HEIGHT};
     let grip = GtkBox::new(Orientation::Horizontal, 0);
@@ -200,33 +199,19 @@ pub fn height_grip(state: &crate::state::SharedState) -> gtk::Widget {
     grip.set_cursor_from_name(Some("ns-resize"));
     grip.set_tooltip_text(Some("Drag to resize the top bar"));
 
-    let window_y = |g: &GtkBox| -> f64 {
-        g.root()
-            .and_then(|r| {
-                g.compute_point(
-                    r.upcast_ref::<gtk::Widget>(),
-                    &gtk::graphene::Point::new(0.0, 0.0),
-                )
-            })
-            .map(|p| p.y() as f64)
-            .unwrap_or(0.0)
-    };
-    let start: std::rc::Rc<std::cell::Cell<(f64, i32)>> = Default::default();
+    let start: std::rc::Rc<std::cell::Cell<i32>> = Default::default();
     let drag = gtk::GestureDrag::new();
     drag.set_button(1);
     {
-        let (start, state, grip) = (start.clone(), state.clone(), grip.clone());
-        drag.connect_drag_begin(move |_, _, y| {
-            start.set((window_y(&grip) + y, state.ui.borrow().topbar_height));
+        let (start, state) = (start.clone(), state.clone());
+        drag.connect_drag_begin(move |_, _, _| {
+            start.set(state.ui.borrow().topbar_height);
         });
     }
     {
-        let (start, state, grip) = (start.clone(), state.clone(), grip.clone());
-        drag.connect_drag_update(move |g, _, dy| {
-            let (abs_start, h0) = start.get();
-            let (_, sy) = g.start_point().unwrap_or((0.0, 0.0));
-            let now = window_y(&grip) + sy + dy;
-            let h = (h0 as f64 + (now - abs_start)).round() as i32;
+        let (start, state) = (start.clone(), state.clone());
+        drag.connect_drag_update(move |_, _, dy| {
+            let h = (start.get() as f64 + dy).round() as i32;
             let h = h.clamp(MIN_TOPBAR_HEIGHT, MAX_TOPBAR_HEIGHT);
             let mut ui = state.ui.borrow_mut();
             if ui.topbar_height != h {
