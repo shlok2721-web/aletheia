@@ -1,5 +1,4 @@
 # Aletheia
-<img src="assets/Aletheia.png" alt="Aletheia" style="background: transparent;">
 
 A fast, Markdown-first note-taking app with support for a small, safe
 subset of inline/block HTML, built on GTK4, written in Rust.
