@@ -780,6 +780,11 @@ label.al-tc-alt {
 label.al-tc link {
   color: @al_accent;
 }
+entry.al-tc-edit {
+  font-size: 10.5pt;
+  margin: 4px 6px;
+  min-height: 0;
+}
 .al-col-handle {
   min-width: 10px;
   background-color: transparent;

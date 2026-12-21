@@ -49,6 +49,7 @@ pub mod shortcuts;
 pub mod sidebar;
 pub mod state;
 pub mod style;
+pub mod tableedit;
 pub mod texteditor;
 pub mod titlebar;
 pub mod vault;

@@ -283,6 +283,7 @@ pub struct Doc {
     pub path: PathBuf,
     pub buffer: sourceview5::Buffer,
     pub view: sourceview5::View,
+    #[allow(dead_code)]
     pub scroller: gtk::ScrolledWindow,
     /// What goes into the window's stack: the `edit` page (`scroller`) and,
     /// for Markdown, the `view` page (the rendered preview).
@@ -371,6 +372,25 @@ impl Doc {
         let preview = is_markdown_path(path).then(|| Preview::new(path, hook.clone()));
         if let Some(p) = &preview {
             widget.add_named(&p.scroller, Some("view"));
+            // Double-click a table cell in the rendered view to edit it; the
+            // change is written into this buffer (so Ctrl+S saves it). Same
+            // engine and glue as the notes editor (`crate::tableedit`).
+            let can_edit: Rc<dyn Fn() -> bool> = {
+                let v = view.clone();
+                Rc::new(move || v.is_editable())
+            };
+            let weak_md = Rc::downgrade(&p.md);
+            let rerender: Rc<dyn Fn(&str)> = Rc::new(move |text: &str| {
+                if let Some(md) = weak_md.upgrade() {
+                    md.render(text);
+                }
+            });
+            crate::tableedit::enable(
+                &p.md,
+                buffer.clone().upcast::<gtk::TextBuffer>(),
+                can_edit,
+                rerender,
+            );
         }
         widget.set_visible_child_name("edit");
 
@@ -440,6 +460,7 @@ impl Doc {
         self.loading.get()
     }
 
+    #[allow(dead_code)]
     pub fn progress(&self) -> f64 {
         self.progress.get()
     }

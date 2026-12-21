@@ -61,6 +61,7 @@ pub mod ast;
 pub mod block;
 pub mod html_subset;
 pub mod inline;
+pub mod table_edit;
 
 pub use ast::{Alignment, Block, Inline, ListItem, ListKind};
 

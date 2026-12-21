@@ -48,6 +48,26 @@ use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::rc::Rc;
 
+/// Which table a cell belongs to, so the host can find it in the source:
+/// position among the rendered tables, header signature (see
+/// `aletheia_markdown::table_edit::signature`) and body row count.
+#[derive(Clone, Debug)]
+pub struct TableRef {
+    pub ordinal: usize,
+    pub sig: String,
+    pub n_body: usize,
+}
+
+/// Lets the host make rendered table cells editable. `cell_source` returns
+/// the raw Markdown of a cell (`row` 0 = header) or `None` when editing is
+/// not possible right now; `commit` writes the new text back to the source
+/// and re-renders, returning `false` if it could not.
+#[derive(Clone)]
+pub struct TableEditHooks {
+    pub cell_source: Rc<dyn Fn(&TableRef, usize, usize) -> Option<String>>,
+    pub commit: Rc<dyn Fn(&TableRef, usize, usize, &str) -> bool>,
+}
+
 type ImageResizeHandler = Rc<dyn Fn(String, String, u32, i32)>;
 /// Returns `false` once the widget it fits has been destroyed, so the hook
 /// list can be pruned.
@@ -77,6 +97,8 @@ struct Core {
     /// re-render (mode switch, autosave) keeps them for this session.
     col_memory: Rc<RefCell<HashMap<u64, Vec<i32>>>>,
     table_counter: Cell<usize>,
+    /// Makes table cells editable in place (see [`TableEditHooks`]).
+    table_edit: RefCell<Option<TableEditHooks>>,
 
     // --- progressive rendering state ------------------------------------
     /// Bumped by every `render*` call; a pump scheduled for an older
@@ -166,6 +188,12 @@ impl MarkdownBuffer {
         self.core.set_alignment(heading, body);
     }
 
+    /// Make table cells editable by double-click: edits go through `hooks`
+    /// (the host rewrites the Markdown source). Call before rendering.
+    pub fn set_table_edit(&self, hooks: TableEditHooks) {
+        *self.core.table_edit.borrow_mut() = Some(hooks);
+    }
+
     /// Re-render from `source`, keeping the current scroll position.
     pub fn render(&self, source: &str) {
         self.core.render_impl(source, None, false);
@@ -217,6 +245,7 @@ impl Core {
             last_avail: Rc::new(Cell::new(-1)),
             col_memory: Rc::default(),
             table_counter: Cell::new(0),
+            table_edit: RefCell::new(None),
             gen: Cell::new(0),
             has_doc: Cell::new(false),
             src_hash: Cell::new(0),
@@ -871,6 +900,15 @@ impl Core {
             h.finish()
         };
 
+        let table_ref = TableRef {
+            ordinal,
+            sig: aletheia_markdown::table_edit::signature(
+                &header.iter().map(|c| plain_text(c)).collect::<Vec<_>>(),
+            ),
+            n_body: rows.len(),
+        };
+        let edit_hooks = self.table_edit.borrow().clone();
+
         // Content-driven initial proportions.
         let mut max_chars = vec![0usize; cols];
         for (c, cell) in header.iter().enumerate() {
@@ -947,6 +985,10 @@ impl Core {
                     label.add_css_class("al-tc-lastrow");
                 }
                 grid.attach(&label, col_idx as i32, row_idx as i32, 1, 1);
+                if let Some(hooks) = &edit_hooks {
+                    label.set_tooltip_text(Some("Double-click to edit this cell"));
+                    wire_cell_edit(&grid, &label, hooks, &table_ref, row_idx, col_idx);
+                }
                 labels.push(label);
             }
         }
@@ -1709,6 +1751,111 @@ fn block_at_fraction(blocks: &[Block], f: f64) -> usize {
         }
     }
     blocks.len().saturating_sub(1)
+}
+
+/// Double-click a table cell to edit its Markdown in place. The entry shows
+/// the cell's *source* (`**bold**`, links, …) so formatting is kept; Enter or
+/// leaving the field saves, Escape cancels. The host rewrites the source and
+/// re-renders, which replaces this grid, so nothing is cleaned up on success.
+fn wire_cell_edit(
+    grid: &gtk::Grid,
+    label: &gtk::Label,
+    hooks: &TableEditHooks,
+    table: &TableRef,
+    row: usize,
+    col: usize,
+) {
+    let click = gtk::GestureClick::new();
+    click.set_button(1);
+    let (grid_w, label_w) = (grid.downgrade(), label.downgrade());
+    let (hooks, table) = (hooks.clone(), table.clone());
+    click.connect_pressed(move |_, n_press, _, _| {
+        if n_press != 2 {
+            return;
+        }
+        let (Some(grid), Some(label)) = (grid_w.upgrade(), label_w.upgrade()) else {
+            return;
+        };
+        // Already editing this cell (the label is not in the grid).
+        if label.parent().is_none() {
+            return;
+        }
+        let Some(raw) = (hooks.cell_source)(&table, row, col) else {
+            return;
+        };
+        let entry = gtk::Entry::builder()
+            .text(&raw)
+            .hexpand(false)
+            .css_classes(["al-tc-edit"])
+            .build();
+        entry.set_size_request(label.width_request().max(60), -1);
+        grid.remove(&label);
+        grid.attach(&entry, col as i32, row as i32, 1, 1);
+        entry.grab_focus();
+
+        let finished = Rc::new(Cell::new(false));
+        // Put the label back (cancel / nothing changed).
+        let restore = {
+            let (grid, label, entry) = (grid.clone(), label.clone(), entry.clone());
+            Rc::new(move || {
+                if entry.parent().is_some() {
+                    grid.remove(&entry);
+                    grid.attach(&label, col as i32, row as i32, 1, 1);
+                }
+            })
+        };
+        let save = {
+            let (finished, restore, entry, hooks, table, raw) = (
+                finished.clone(),
+                restore.clone(),
+                entry.clone(),
+                hooks.clone(),
+                table.clone(),
+                raw.clone(),
+            );
+            Rc::new(move || {
+                if finished.replace(true) {
+                    return;
+                }
+                let text = entry.text().to_string();
+                if text == raw {
+                    restore();
+                    return;
+                }
+                // Committing re-renders the note (destroying this grid), so
+                // do it outside the signal handler that triggered it.
+                let (hooks, table, restore) = (hooks.clone(), table.clone(), restore.clone());
+                glib::idle_add_local_once(move || {
+                    if !(hooks.commit)(&table, row, col, &text) {
+                        restore();
+                    }
+                });
+            })
+        };
+        {
+            let save = save.clone();
+            entry.connect_activate(move |_| save());
+        }
+        {
+            let (finished, restore) = (finished.clone(), restore.clone());
+            let keys = gtk::EventControllerKey::new();
+            keys.connect_key_pressed(move |_, key, _, _| {
+                if key == gdk::Key::Escape {
+                    finished.set(true);
+                    restore();
+                    return glib::Propagation::Stop;
+                }
+                glib::Propagation::Proceed
+            });
+            entry.add_controller(keys);
+        }
+        {
+            let focus = gtk::EventControllerFocus::new();
+            focus.connect_leave(move |_| save());
+            entry.add_controller(focus);
+        }
+    });
+    label.add_controller(click);
 }
 
 fn plain_text(inlines: &[Inline]) -> String {

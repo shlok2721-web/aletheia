@@ -40,5 +40,5 @@ pub mod syntax;
 pub mod tags;
 pub mod theme;
 
-pub use buffer::MarkdownBuffer;
+pub use buffer::{MarkdownBuffer, TableEditHooks, TableRef};
 pub use theme::{Theme, ThemeKind};

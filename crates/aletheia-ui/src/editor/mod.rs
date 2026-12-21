@@ -360,6 +360,29 @@ impl EditorPane {
         // The renderer needs the concrete TextView to attach table/image
         // widgets to GtkTextBuffer child anchors.
         this.inner.preview.set_view(&this.inner.preview_view);
+        // Double-click a table cell in the reading view to edit it; the text
+        // is written back into the note's Markdown source.
+        {
+            let weak = Rc::downgrade(&this.inner);
+            let can_edit: Rc<dyn Fn() -> bool> = {
+                let weak = weak.clone();
+                Rc::new(move || {
+                    weak.upgrade()
+                        .is_some_and(|i| i.current_note.borrow().is_some())
+                })
+            };
+            let rerender: Rc<dyn Fn(&str)> = Rc::new(move |text: &str| {
+                if let Some(i) = weak.upgrade() {
+                    i.preview.render(text);
+                }
+            });
+            crate::tableedit::enable(
+                &this.inner.preview,
+                this.inner.source_buffer.clone(),
+                can_edit,
+                rerender,
+            );
+        }
         // Keep this as a weak reference: the renderer is owned by `Inner`,
         // so capturing `EditorPane` strongly here would form an Rc cycle.
         let resize_editor = Rc::downgrade(&this.inner);
@@ -1322,16 +1345,6 @@ impl EditorPane {
         self.inner.preview_view.add_controller(preview_keys);
     }
 
-    /// `Enter` inside a list item: start the next item (same bullet /
-    /// next number / unchecked task). On an *empty* item, remove the
-    /// marker instead — the usual way to end a list. Returns `true` if it
-    /// handled the key.
-    fn continue_list(&self) -> bool {
-        mdkeys::continue_list(
-            self.inner.source_buffer.upcast_ref(),
-            self.inner.source_view.upcast_ref(),
-        )
-    }
 
     // --- toolbar ----------------------------------------------------------
 

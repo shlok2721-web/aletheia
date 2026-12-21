@@ -15,6 +15,8 @@ use gtk::prelude::*;
 ///   `` Ctrl+` `` code · `Ctrl+]` / `Ctrl+[` indent / outdent
 /// * `Ctrl+Shift+X` strikethrough · `+M` highlight · `+H` cycle heading ·
 ///   `+L` bullets · `+O` numbered · `+T` tasks · `+Q` quote · `+D` rule
+/// * `Ctrl+Alt+G` turn space-aligned text (selection, or the block around the
+///   caret) into a pipe table
 /// * `Ctrl+Alt+S` superscript · `+L` subscript · `+C` code block · `+T` table
 /// * `Enter` inside a list continues it
 ///
@@ -83,6 +85,8 @@ pub fn handle_key(
             wrap_selection(buf, view, "~", "~");
         } else if is(Key::c, Key::C) {
             insert_block(buf, view, "\n```\n\n```\n", 5);
+        } else if is(Key::g, Key::G) {
+            return convert_to_table(buf, view);
         } else if is(Key::t, Key::T) {
             insert_block(
                 buf,
@@ -130,7 +134,8 @@ pub fn continue_list(buf: &gtk::TextBuffer, view: &gtk::TextView) -> bool {
 
     let insert = format!("\n{}{}", prefix.indent, prefix.next_marker());
     buf.insert_at_cursor(&insert);
-    view.scroll_mark_onscreen(&buf.get_insert());
+    view
+        .scroll_mark_onscreen(&buf.get_insert());
     true
 }
 
@@ -282,4 +287,48 @@ pub fn shift_line(buf: &gtk::TextBuffer, view: &gtk::TextView, indent: bool) {
     }
     buf.end_user_action();
     view.grab_focus();
+}
+
+/// Turn space-aligned columns (selection, or the block around the caret)
+/// into a proper pipe table. Returns `true` when the key was consumed (also
+/// when nothing looked like a table, so the shortcut never leaks through).
+pub fn convert_to_table(buf: &gtk::TextBuffer, view: &gtk::TextView) -> bool {
+    use aletheia_markdown::table_edit::{aligned_region, convert_aligned};
+    let text = buf.text(&buf.start_iter(), &buf.end_iter(), false).to_string();
+    let lines: Vec<&str> = text.split('\n').collect();
+    let (first, last) = if let Some((s, e)) = buf.selection_bounds() {
+        let last = if e.starts_line() && e.line() > s.line() {
+            e.line() - 1
+        } else {
+            e.line()
+        };
+        (s.line() as usize, last as usize)
+    } else {
+        let at = buf.iter_at_mark(&buf.get_insert()).line() as usize;
+        match aligned_region(&lines, at) {
+            Some(r) => r,
+            None => return true,
+        }
+    };
+    if last >= lines.len() {
+        return true;
+    }
+    let Some(table) = convert_aligned(&lines[first..=last]) else {
+        return true;
+    };
+    let (Some(mut start), Some(mut end)) = (
+        buf.iter_at_line(first as i32),
+        buf.iter_at_line(last as i32),
+    ) else {
+        return true;
+    };
+    if !end.ends_line() {
+        end.forward_to_line_end();
+    }
+    buf.begin_user_action();
+    buf.delete(&mut start, &mut end);
+    buf.insert(&mut start, &table);
+    buf.end_user_action();
+    view.grab_focus();
+    true
 }
