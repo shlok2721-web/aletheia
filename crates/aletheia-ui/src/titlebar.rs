@@ -68,10 +68,9 @@ impl Titlebar {
         }
         handle_inner.append(&logo);
 
-        // The "ALETHEIA" wordmark graphic in place of a plain text label.
-        // Its 256x85 source is bounded by the titlebar CSS to 60x60, keeping
-        // the intrinsic size compact while preserving the image's aspect.
-        let title = Picture::for_resource(aletheia_icons::WORDMARK_RESOURCE);
+        // Use the display-sized resource so the high-resolution source image
+        // does not force the titlebar to its much larger natural dimensions.
+        let title = Picture::for_resource(aletheia_icons::TITLEBAR_WORDMARK_RESOURCE);
         title.set_content_fit(gtk::ContentFit::Contain);
         title.set_can_shrink(true);
         title.set_valign(gtk::Align::Center);

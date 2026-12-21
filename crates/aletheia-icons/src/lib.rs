@@ -71,6 +71,9 @@ pub const RESOURCE_BASE: &str = "/org/aletheia/Aletheia/icons";
 /// apply to this flat, full-color PNG.
 pub const WORDMARK_RESOURCE: &str = "/org/aletheia/Aletheia/icons/wordmark.png";
 
+/// Display-sized 60x20 version of [`WORDMARK_RESOURCE`] for the titlebar.
+pub const TITLEBAR_WORDMARK_RESOURCE: &str = "/org/aletheia/Aletheia/icons/wordmark-titlebar.png";
+
 macro_rules! icon_enum {
     ($($variant:ident => $file:literal),+ $(,)?) => {
         /// Every icon available in the pack. Variant names are the

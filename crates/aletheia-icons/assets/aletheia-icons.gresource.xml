@@ -114,5 +114,6 @@
     <file compressed="true" alias="svg-accent/undo.svg">icons/svg-accent/undo.svg</file>
     <file compressed="true" alias="sprite.svg">icons/sprite.svg</file>
     <file compressed="true" alias="wordmark.png">wordmark.png</file>
+    <file compressed="true" alias="wordmark-titlebar.png">wordmark-titlebar.png</file>
   </gresource>
 </gresources>
