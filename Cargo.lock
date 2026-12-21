@@ -107,6 +107,7 @@ version = "0.1.0"
 dependencies = [
  "aletheia-core",
  "aletheia-icons",
+ "aletheia-markdown",
  "aletheia-render-gtk",
  "aletheia-storage",
  "argon2",

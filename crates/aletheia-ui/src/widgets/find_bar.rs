@@ -130,19 +130,40 @@ impl FindBar {
 
         let icase_btn = toggle("i", "Ignore case (default)");
         let case_btn = toggle("Aa", "Exact case — match the query's upper/lower case");
-        let upper_btn = toggle("U", "UPPERCASE only — match only where the found text is ALL CAPS");
-        let lower_btn = toggle("l", "lowercase only — match only where the found text is all lowercase");
+        let upper_btn = toggle(
+            "U",
+            "UPPERCASE only — match only where the found text is ALL CAPS",
+        );
+        let lower_btn = toggle(
+            "l",
+            "lowercase only — match only where the found text is all lowercase",
+        );
         // One case mode at a time: a GTK radio group, `i` is the default.
         for b in [&case_btn, &upper_btn, &lower_btn] {
             b.set_group(Some(&icase_btn));
         }
         icase_btn.set_active(true);
-        let word_btn = toggle("W", "Whole word — standalone match (`##` is not found inside `###`)");
-        let spaced_btn = toggle("WW", "Spaced — whitespace (or line/text start/end) on both sides");
+        let word_btn = toggle(
+            "W",
+            "Whole word — standalone match (`##` is not found inside `###`)",
+        );
+        let spaced_btn = toggle(
+            "WW",
+            "Spaced — whitespace (or line/text start/end) on both sides",
+        );
         let regex_btn = toggle(".*", "Regular expression");
-        let any_btn = toggle("All", "All — ignore W / WW / regex and find the text anywhere, even inside other characters");
+        let any_btn = toggle(
+            "All",
+            "All — ignore W / WW / regex and find the text anywhere, even inside other characters",
+        );
         for b in [
-            &icase_btn, &case_btn, &upper_btn, &lower_btn, &word_btn, &spaced_btn, &regex_btn,
+            &icase_btn,
+            &case_btn,
+            &upper_btn,
+            &lower_btn,
+            &word_btn,
+            &spaced_btn,
+            &regex_btn,
             &any_btn,
         ] {
             find_row.append(b);
@@ -372,7 +393,11 @@ impl FindBar {
         let i = &self.inner;
         let on = |id: &str| cfg.search_toggle_on(id);
         let mut reset_case = false;
-        for (id, btn) in [("aa", &i.case_btn), ("u", &i.upper_btn), ("l", &i.lower_btn)] {
+        for (id, btn) in [
+            ("aa", &i.case_btn),
+            ("u", &i.upper_btn),
+            ("l", &i.lower_btn),
+        ] {
             let show = on(id);
             if !show && btn.is_active() {
                 reset_case = true;
@@ -382,8 +407,7 @@ impl FindBar {
         if reset_case {
             i.icase_btn.set_active(true);
         }
-        i.icase_btn
-            .set_visible(on("aa") || on("u") || on("l"));
+        i.icase_btn.set_visible(on("aa") || on("u") || on("l"));
         for (id, btn) in [
             ("w", &i.word_btn),
             ("ww", &i.spaced_btn),
