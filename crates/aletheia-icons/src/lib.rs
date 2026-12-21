@@ -62,6 +62,15 @@ pub enum IconVariant {
 /// on the namespace without hardcoding the string twice.
 pub const RESOURCE_BASE: &str = "/org/aletheia/Aletheia/icons";
 
+/// The "ALETHEIA" wordmark graphic used in the titlebar in place of a plain
+/// text label. Capped at 256px wide in the source asset itself (the
+/// titlebar only ever displays it smaller than that, but 256px is enough
+/// resolution to stay crisp on a 4K/HiDPI display without shipping a much
+/// heavier file). Not run through [`IconName`]: that machinery is for the
+/// monochrome icon pack's default/accent SVG recoloring, which doesn't
+/// apply to this flat, full-color PNG.
+pub const WORDMARK_RESOURCE: &str = "/org/aletheia/Aletheia/icons/wordmark.png";
+
 macro_rules! icon_enum {
     ($($variant:ident => $file:literal),+ $(,)?) => {
         /// Every icon available in the pack. Variant names are the

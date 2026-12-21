@@ -107,33 +107,24 @@ pub const GROUPS: &[Group] = &[
             s("Next / previous tab", &["Ctrl Tab", "Ctrl Shift Tab"]),
             s("Markdown: rendered view / source editor", &["Ctrl E"]),
             s("Markdown: back to rendered view", &["Esc"]),
-            s(
-                "Markdown source: bold / italic / underline",
-                &["Ctrl B", "Ctrl I", "Ctrl U"],
-            ),
-            s("Markdown source: link / inline code", &["Ctrl K", "Ctrl `"]),
-            s(
-                "Markdown source: strikethrough / highlight",
-                &["Ctrl Shift X", "Ctrl Shift M"],
-            ),
-            s("Markdown source: cycle heading", &["Ctrl Shift H"]),
-            s(
-                "Markdown source: bullets / numbered / tasks / quote",
-                &[
-                    "Ctrl Shift L",
-                    "Ctrl Shift O",
-                    "Ctrl Shift T",
-                    "Ctrl Shift Q",
-                ],
-            ),
-            s(
-                "Markdown source: indent / outdent line",
-                &["Ctrl ]", "Ctrl ["],
-            ),
-            s(
-                "Markdown rendered view: align left / centre / right / justify",
-                &["Ctrl Alt L", "Ctrl Alt E", "Ctrl Alt R", "Ctrl Alt J"],
-            ),
+            s("Markdown source: bold", &["Ctrl B"]),
+            s("Markdown source: italic", &["Ctrl I"]),
+            s("Markdown source: underline", &["Ctrl U"]),
+            s("Markdown source: insert link", &["Ctrl K"]),
+            s("Markdown source: inline code", &["Ctrl `"]),
+            s("Markdown source: strikethrough", &["Ctrl Shift X"]),
+            s("Markdown source: highlight", &["Ctrl Shift M"]),
+            s("Markdown source: cycle heading level", &["Ctrl Shift H"]),
+            s("Markdown source: bulleted list", &["Ctrl Shift L"]),
+            s("Markdown source: numbered list", &["Ctrl Shift O"]),
+            s("Markdown source: task list", &["Ctrl Shift T"]),
+            s("Markdown source: quote", &["Ctrl Shift Q"]),
+            s("Markdown source: indent line", &["Ctrl ]"]),
+            s("Markdown source: outdent line", &["Ctrl ["]),
+            s("Markdown rendered view: align left", &["Ctrl Alt L"]),
+            s("Markdown rendered view: align centre", &["Ctrl Alt E"]),
+            s("Markdown rendered view: align right", &["Ctrl Alt R"]),
+            s("Markdown rendered view: justify", &["Ctrl Alt J"]),
             s(
                 "Markdown source: space-aligned text → table (selection or block at caret)",
                 &["Ctrl Alt G"],
@@ -144,6 +135,8 @@ pub const GROUPS: &[Group] = &[
                 "Replace current / replace all (in the replace field)",
                 &["Enter", "Ctrl Enter"],
             ),
+            s("Jump to start / end of document (rendered view)", &["Home", "End"]),
+            s("Show keyboard shortcuts", &["Ctrl /", "Ctrl ?"]),
             s("Toggle fullscreen", &["F11"]),
         ],
     },
@@ -231,19 +224,39 @@ pub fn build_page() -> gtk::Widget {
                     .wrap(true)
                     .build(),
             );
-            let keys = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            keys.set_halign(gtk::Align::End);
-            for (i, combo) in item.keys.iter().enumerate() {
-                if i > 0 {
-                    keys.append(
-                        &gtk::Label::builder()
-                            .label("or")
-                            .css_classes(["dim-label"])
-                            .build(),
-                    );
+            // Up to two alternatives read fine side by side ("Ctrl Z  or  Ctrl Shift Z").
+            // More than that starts to overflow and run together, so stack
+            // each combo on its own line instead, with a faint divider
+            // between them for clear separation.
+            let keys: gtk::Widget = if item.keys.len() > 2 {
+                let stack = gtk::Box::new(gtk::Orientation::Vertical, 4);
+                stack.set_halign(gtk::Align::End);
+                stack.add_css_class("al-shortcut-keys-stack");
+                for (i, combo) in item.keys.iter().enumerate() {
+                    if i > 0 {
+                        stack.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+                    }
+                    let line = keycap_row(combo);
+                    line.set_halign(gtk::Align::End);
+                    stack.append(&line);
                 }
-                keys.append(&keycap_row(combo));
-            }
+                stack.upcast()
+            } else {
+                let keys = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                keys.set_halign(gtk::Align::End);
+                for (i, combo) in item.keys.iter().enumerate() {
+                    if i > 0 {
+                        keys.append(
+                            &gtk::Label::builder()
+                                .label("or")
+                                .css_classes(["dim-label"])
+                                .build(),
+                        );
+                    }
+                    keys.append(&keycap_row(combo));
+                }
+                keys.upcast()
+            };
             row.append(&keys);
             section.append(&row);
             rows.push((row, haystack(group, item)));

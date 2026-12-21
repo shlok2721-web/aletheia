@@ -27,6 +27,7 @@
 use super::bigfile::{self, Chunk, ChunkIndex, ChunkState};
 use crate::widgets::add_search_tags;
 use aletheia_render_gtk::MarkdownBuffer;
+use gio::prelude::*;
 use gtk::prelude::*;
 use sourceview5::prelude::*;
 use std::borrow::Cow;
@@ -447,7 +448,54 @@ impl Doc {
             last_jump_top: Cell::new(None),
             restore: Cell::new(restore),
             loader: RefCell::new(None),
-        })
+        });
+        doc.wire_mode_context_menu();
+        doc
+    }
+
+    /// Markdown files only: add "Edit mode" / "Read mode" to the native
+    /// right-click (and Menu key) context menu of both the source and
+    /// rendered views, next to Cut/Copy/Paste — rather than replacing that
+    /// menu with a custom one.
+    fn wire_mode_context_menu(self: &Rc<Self>) {
+        let Some(preview) = &self.preview else {
+            return;
+        };
+
+        let group = gio::SimpleActionGroup::new();
+
+        let edit_action = gio::SimpleAction::new("edit-mode", None);
+        {
+            let weak = Rc::downgrade(self);
+            edit_action.connect_activate(move |_, _| {
+                if let Some(doc) = weak.upgrade() {
+                    doc.set_view_wanted(false);
+                }
+            });
+        }
+        group.add_action(&edit_action);
+
+        let read_action = gio::SimpleAction::new("read-mode", None);
+        {
+            let weak = Rc::downgrade(self);
+            read_action.connect_activate(move |_, _| {
+                if let Some(doc) = weak.upgrade() {
+                    doc.set_view_wanted(true);
+                }
+            });
+        }
+        group.add_action(&read_action);
+
+        let section = gio::Menu::new();
+        section.append(Some("Edit mode"), Some("al-view-mode.edit-mode"));
+        section.append(Some("Read mode"), Some("al-view-mode.read-mode"));
+        let menu = gio::Menu::new();
+        menu.append_section(None, &section);
+
+        self.view.insert_action_group("al-view-mode", Some(&group));
+        self.view.set_extra_menu(Some(&menu));
+        preview.view.insert_action_group("al-view-mode", Some(&group));
+        preview.view.set_extra_menu(Some(&menu));
     }
 
     // --- queries ---------------------------------------------------------

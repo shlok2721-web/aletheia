@@ -16,7 +16,7 @@
 use crate::widgets::{version_badge, IconButton};
 use aletheia_icons::IconName;
 use gtk::prelude::*;
-use gtk::{Box as GtkBox, Label, Orientation};
+use gtk::{Box as GtkBox, Orientation, Picture};
 
 pub struct Titlebar {
     pub widget: GtkBox,
@@ -68,10 +68,18 @@ impl Titlebar {
         }
         handle_inner.append(&logo);
 
-        let title = Label::builder()
-            .label(app_name)
-            .css_classes(["al-titlebar-title"])
-            .build();
+        // The "ALETHEIA" wordmark graphic in place of a plain text label.
+        // The source asset is capped at 256px wide (plenty crisp on a 4K
+        // display; the titlebar itself is far smaller), so it's just
+        // scaled down here to the titlebar's actual height.
+        let title = Picture::for_resource(aletheia_icons::WORDMARK_RESOURCE);
+        title.set_content_fit(gtk::ContentFit::Contain);
+        title.set_can_shrink(true);
+        title.set_valign(gtk::Align::Center);
+        title.set_height_request(20);
+        title.set_css_classes(["al-titlebar-title"]);
+        title.set_alternative_text(Some(app_name));
+        title.set_tooltip_text(Some(app_name));
         handle_inner.append(&title);
         handle_inner.append(&version_badge(version_label));
 

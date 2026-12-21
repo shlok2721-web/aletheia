@@ -808,11 +808,44 @@ impl TextEditorWindow {
                 Key::plus | Key::equal | Key::KP_Add if ctrl => this.zoom(1, false),
                 Key::minus | Key::KP_Subtract if ctrl => this.zoom(-1, false),
                 Key::_0 | Key::KP_0 if ctrl => this.zoom(0, true),
+                // The text editor runs as its own GTK application, so the
+                // main notes window's "app.shortcuts" accel (Ctrl+/) never
+                // reaches it. Give it its own, pointed at the same
+                // state-free shortcuts page.
+                Key::slash | Key::question if ctrl => this.open_shortcuts(),
                 _ => return glib::Propagation::Proceed,
             }
             glib::Propagation::Stop
         });
         self.inner.window.add_controller(keys);
+    }
+
+    /// Open (or raise) a small "Keyboard shortcuts" window. Self-contained:
+    /// `shortcuts::build_page()` needs no app state, so this is just a
+    /// window around it.
+    fn open_shortcuts(&self) {
+        thread_local! {
+            static OPEN: RefCell<Option<gtk::Window>> = const { RefCell::new(None) };
+        }
+        if let Some(w) = OPEN.with(|o| o.borrow().clone()) {
+            w.present();
+            return;
+        }
+        let win = gtk::Window::builder()
+            .title("Keyboard shortcuts")
+            .transient_for(&self.inner.window)
+            .default_width(640)
+            .default_height(640)
+            .css_classes(["al-settings"])
+            .build();
+        win.set_child(Some(&crate::shortcuts::build_page()));
+        win.connect_close_request(|w| {
+            OPEN.with(|o| o.borrow_mut().take());
+            w.destroy();
+            glib::Propagation::Stop
+        });
+        OPEN.with(|o| *o.borrow_mut() = Some(win.clone()));
+        win.present();
     }
 }
 

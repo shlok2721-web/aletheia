@@ -29,8 +29,7 @@ fn locate(text: &str, r: &TableRef) -> Option<SrcTable> {
 }
 
 fn buffer_text(buf: &gtk::TextBuffer) -> String {
-    buf.text(&buf.start_iter(), &buf.end_iter(), false)
-        .to_string()
+    buf.text(&buf.start_iter(), &buf.end_iter(), false).to_string()
 }
 
 /// Replace line `line` of `buf` with `new_line` (as one undoable action).
@@ -60,16 +59,14 @@ pub fn enable(
 ) {
     let cell_source = {
         let (source, can_edit) = (source.clone(), can_edit.clone());
-        Rc::new(
-            move |r: &TableRef, row: usize, col: usize| -> Option<String> {
-                if !can_edit() {
-                    return None;
-                }
-                let text = buffer_text(&source);
-                let table = locate(&text, r)?;
-                cell_raw(&text, &table, row, col)
-            },
-        )
+        Rc::new(move |r: &TableRef, row: usize, col: usize| -> Option<String> {
+            if !can_edit() {
+                return None;
+            }
+            let text = buffer_text(&source);
+            let table = locate(&text, r)?;
+            cell_raw(&text, &table, row, col)
+        })
     };
     let commit = {
         let source = source.clone();
@@ -82,7 +79,8 @@ pub fn enable(
                 let Some(table) = locate(&text, r) else {
                     return false;
                 };
-                let Some((line, new_line)) = replace_cell(&text, &table, row, col, new_text) else {
+                let Some((line, new_line)) = replace_cell(&text, &table, row, col, new_text)
+                else {
                     return false;
                 };
                 if !set_line(&source, line, &new_line) {

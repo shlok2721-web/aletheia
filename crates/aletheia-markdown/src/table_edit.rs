@@ -248,7 +248,7 @@ pub fn split_aligned(line: &str) -> Vec<String> {
 }
 
 /// A line made only of `-`/`=`/`_` and spaces (a text-table rule).
-fn is_rule(line: &str) -> bool {
+pub(crate) fn is_rule(line: &str) -> bool {
     let t = line.trim();
     !t.is_empty()
         && t.chars().all(|c| matches!(c, '-' | '=' | '_' | ' ' | '\t'))
@@ -294,6 +294,15 @@ pub fn aligned_region(lines: &[&str], at: usize) -> Option<(usize, usize)> {
 /// a header and two rows, a single column, existing pipes, or too many rows
 /// with a different number of columns.
 pub fn convert_aligned(lines: &[&str]) -> Option<String> {
+    convert_aligned_min_cols(lines, 2)
+}
+
+/// Like [`convert_aligned`], but requires at least `min_cols` columns in the
+/// header row. Used with a higher threshold when auto-detecting a table
+/// during *rendering* (as opposed to the explicit Ctrl+Alt+G conversion,
+/// which stays at 2): a 2-column block is too easily an ordinary wrapped
+/// line, so the automatic path only fires on a clearer table shape.
+pub fn convert_aligned_min_cols(lines: &[&str], min_cols: usize) -> Option<String> {
     let rows: Vec<&str> = lines
         .iter()
         .copied()
@@ -304,7 +313,7 @@ pub fn convert_aligned(lines: &[&str]) -> Option<String> {
     }
     let split: Vec<Vec<String>> = rows.iter().map(|l| split_aligned(l)).collect();
     let n = split[0].len();
-    if n < 2 {
+    if n < min_cols {
         return None;
     }
     let exact = split.iter().filter(|r| r.len() == n).count();

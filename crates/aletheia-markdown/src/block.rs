@@ -80,6 +80,24 @@ fn parse_block_sequence(
             continue;
         }
 
+        // A block of plain text that merely *looks* like a table — columns
+        // lined up with runs of spaces/tabs, no pipes, maybe a stray
+        // misaligned cell here and there — renders as a real table too, not
+        // just as a wrapped paragraph. Requires at least 3 columns (2 is too
+        // easily just a wrapped two-word line) and is tolerant of minor
+        // formatting issues (see `table_edit::convert_aligned_min_cols`).
+        if let Some(table_end) = space_table_span(lines, *i, end, min_indent, SPACE_TABLE_MIN_COLS)
+        {
+            let span: Vec<&str> = (*i..table_end)
+                .map(|k| strip_indent(lines[k], min_indent))
+                .collect();
+            if let Some(block) = parse_space_table(&span, SPACE_TABLE_MIN_COLS) {
+                blocks.push(block);
+                *i = table_end;
+                continue;
+            }
+        }
+
         if is_html_block_start(line) {
             blocks.extend(parse_html_block(lines, i, end, min_indent));
             continue;
@@ -522,6 +540,77 @@ fn parse_table(lines: &[&str], i: &mut usize, end: usize, min_indent: usize) -> 
         header: header_cells.iter().map(|c| parse_inline(c)).collect(),
         rows,
     }
+}
+
+/// Columns required in the first line before we even consider a
+/// pipe-free run of lines as an implicit ("space-aligned") table.
+const SPACE_TABLE_MIN_COLS: usize = 3;
+
+/// The exclusive end of a run of lines starting at `i` that *might* be a
+/// loosely space-aligned table: the candidate line itself must already
+/// split into at least `min_cols` columns on runs of 2+ spaces/tabs, and
+/// isn't some other block's opener. The run then extends, like a
+/// paragraph, over subsequent non-blank lines that aren't another block's
+/// start and don't contain `|` — except a line made purely of `-`/`=`/`_`
+/// (a hand-typed header/body divider), which is allowed through without
+/// ending the run. Whether the collected lines actually convert to a
+/// table (consistent column counts, etc.) is decided afterwards by
+/// `table_edit::convert_aligned_min_cols`; this only bounds the candidate
+/// span so a failed conversion costs nothing (the normal paragraph /
+/// thematic-break logic takes back over, untouched).
+fn space_table_span(
+    lines: &[&str],
+    i: usize,
+    end: usize,
+    min_indent: usize,
+    min_cols: usize,
+) -> Option<usize> {
+    let first = strip_indent(lines[i], min_indent);
+    if first.contains('|') || crate::table_edit::split_aligned(first).len() < min_cols {
+        return None;
+    }
+    if atx_heading_level(first).is_some()
+        || is_thematic_break(first)
+        || fence_open(first).is_some()
+        || is_blockquote_line(first)
+        || list_marker(first).is_some()
+        || is_html_block_start(first)
+    {
+        return None;
+    }
+    let mut j = i + 1;
+    while j < end {
+        let line = strip_indent(lines[j], min_indent);
+        if line.trim().is_empty() {
+            break;
+        }
+        if crate::table_edit::is_rule(line) {
+            j += 1;
+            continue;
+        }
+        if line.contains('|')
+            || atx_heading_level(line).is_some()
+            || is_blockquote_line(line)
+            || list_marker(line).is_some()
+            || fence_open(line).is_some()
+            || is_html_block_start(line)
+        {
+            break;
+        }
+        j += 1;
+    }
+    Some(j)
+}
+
+/// Convert an already-bounded candidate span (see [`space_table_span`])
+/// into a real table block, by first turning it into pipe-table Markdown
+/// (reusing `table_edit`'s fuzzy column matching) and then parsing that
+/// with the normal pipe-table parser.
+fn parse_space_table(lines: &[&str], min_cols: usize) -> Option<Block> {
+    let md = crate::table_edit::convert_aligned_min_cols(lines, min_cols)?;
+    let table_lines: Vec<&str> = md.split('\n').collect();
+    let mut k = 0;
+    Some(parse_table(&table_lines, &mut k, table_lines.len(), 0))
 }
 
 fn is_html_block_start(line: &str) -> bool {

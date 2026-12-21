@@ -402,6 +402,7 @@ impl EditorPane {
         this.wire_render_complete();
         this.wire_preview_links();
         this.wire_toolbar_state();
+        this.wire_mode_context_menu();
         this.wire_header_buttons(
             &search_btn,
             &tag_btn,
@@ -983,6 +984,54 @@ impl EditorPane {
         self.apply_view_mode(new_mode, &state);
     }
 
+    /// Jump straight to a given mode (as opposed to [`Self::toggle_mode`],
+    /// which flips to whichever one you're not in) — used by the right-click
+    /// "Edit mode" / "Read mode" menu, where either item should land you in
+    /// that exact mode even if you're already there.
+    pub fn set_mode(&self, mode: ViewMode) {
+        if self.inner.current_note.borrow().is_none() {
+            return;
+        }
+        if *self.inner.state.view_mode.borrow() == mode {
+            return;
+        }
+        *self.inner.state.view_mode.borrow_mut() = mode;
+        let state = self.inner.state.clone();
+        self.apply_view_mode(mode, &state);
+    }
+
+    /// Add "Edit mode" / "Read mode" to the native right-click (and Menu
+    /// key) context menu of both the source and preview text views, next to
+    /// Cut/Copy/Paste — rather than replacing that menu with a custom one.
+    fn wire_mode_context_menu(&self) {
+        let group = gio::SimpleActionGroup::new();
+
+        let edit_action = gio::SimpleAction::new("edit-mode", None);
+        {
+            let this = self.clone();
+            edit_action.connect_activate(move |_, _| this.set_mode(ViewMode::Source));
+        }
+        group.add_action(&edit_action);
+
+        let read_action = gio::SimpleAction::new("read-mode", None);
+        {
+            let this = self.clone();
+            read_action.connect_activate(move |_, _| this.set_mode(ViewMode::Preview));
+        }
+        group.add_action(&read_action);
+
+        let section = gio::Menu::new();
+        section.append(Some("Edit mode"), Some("al-view-mode.edit-mode"));
+        section.append(Some("Read mode"), Some("al-view-mode.read-mode"));
+        let menu = gio::Menu::new();
+        menu.append_section(None, &section);
+
+        for view in [&self.inner.source_view, &self.inner.preview_view] {
+            view.insert_action_group("al-view-mode", Some(&group));
+            view.set_extra_menu(Some(&menu));
+        }
+    }
+
     fn apply_view_mode(&self, mode: ViewMode, state: &SharedState) {
         let inner = &self.inner;
         // The pill names the mode you would switch *to*.
@@ -1344,6 +1393,7 @@ impl EditorPane {
         });
         self.inner.preview_view.add_controller(preview_keys);
     }
+
 
     // --- toolbar ----------------------------------------------------------
 
