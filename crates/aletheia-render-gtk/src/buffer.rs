@@ -58,14 +58,17 @@ pub struct TableRef {
     pub n_body: usize,
 }
 
+pub type TableCellSource = Rc<dyn Fn(&TableRef, usize, usize) -> Option<String>>;
+pub type TableCellCommit = Rc<dyn Fn(&TableRef, usize, usize, &str) -> bool>;
+
 /// Lets the host make rendered table cells editable. `cell_source` returns
 /// the raw Markdown of a cell (`row` 0 = header) or `None` when editing is
 /// not possible right now; `commit` writes the new text back to the source
 /// and re-renders, returning `false` if it could not.
 #[derive(Clone)]
 pub struct TableEditHooks {
-    pub cell_source: Rc<dyn Fn(&TableRef, usize, usize) -> Option<String>>,
-    pub commit: Rc<dyn Fn(&TableRef, usize, usize, &str) -> bool>,
+    pub cell_source: TableCellSource,
+    pub commit: TableCellCommit,
 }
 
 type ImageResizeHandler = Rc<dyn Fn(String, String, u32, i32)>;

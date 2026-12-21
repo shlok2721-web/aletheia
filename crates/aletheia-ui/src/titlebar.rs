@@ -77,7 +77,7 @@ impl Titlebar {
         title.set_can_shrink(true);
         title.set_valign(gtk::Align::Center);
         title.set_height_request(20);
-        title.set_css_classes(["al-titlebar-title"]);
+        title.set_css_classes(&["al-titlebar-title"]);
         title.set_alternative_text(Some(app_name));
         title.set_tooltip_text(Some(app_name));
         handle_inner.append(&title);

@@ -421,7 +421,7 @@ impl Doc {
             buffer.connect_cursor_position_notify(move |_| hook(&path, DocEvent::Cursor));
         }
 
-        Rc::new(Self {
+        let doc = Rc::new(Self {
             path: path.to_path_buf(),
             buffer,
             view,
