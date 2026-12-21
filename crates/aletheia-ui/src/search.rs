@@ -10,26 +10,32 @@
 //! `TextBuffer::iter_at_offset` without any byte/char bookkeeping of their
 //! own.
 
-/// Toggle state for a find bar. The four toggles compose as follows:
+/// Toggle state for a find bar.
 ///
-/// - Nothing on: a plain, case-*insensitive* substring search. This is
-///   already enough to find `hello` inside a wall of punctuation like
-///   `` fr4634rHello8`1845*``2`./'' `` — a substring match doesn't care
-///   what surrounds it.
-/// - `case_sensitive`: the above, but requiring exact case.
-/// - `whole_word`: the match must not be touching a word character
-///   (letter/digit/`_`) on either side.
-/// - `regex`: the query is a regular expression instead of literal text.
-/// - `any`: an explicit "just find it, ignore the other toggles" mode —
-///   forces a bare literal substring search regardless of what
-///   `whole_word`/`regex` are set to. This is what makes "search for
-///   `hello` no matter what regex-looking junk surrounds it" a one-click
-///   guarantee rather than something the person has to remember to turn
-///   the other toggles off for.
+/// Case modes (pick at most one; none = `i`, plain case-insensitive):
+/// - `case_sensitive` (`Aa`): exact case of the query.
+/// - `upper_only` (`U`): matches only where the found text is ALL CAPS.
+/// - `lower_only` (`l`): matches only where the found text is all lowercase.
+///
+/// Boundary modes (pick at most one; none = match anywhere):
+/// - `whole_word` (`W`): the match must stand alone. At each end, if the
+///   query's edge character is a letter/digit/`_`, the neighbour must not be
+///   one; if the edge is a symbol (`#`, `*`, …) the neighbour must not be the
+///   *same* symbol. So `##` finds a lone `##` but not the start of `###`.
+/// - `spaced` (`WW`): the match must have whitespace (or the start/end of the
+///   text) directly on both sides.
+///
+/// Other:
+/// - `regex`: the query is a regular expression (boundary modes ignored).
+/// - `any` (`All`): ignore the boundary modes and `regex`; a bare literal
+///   substring search, so `hello` is found inside any junk around it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SearchOptions {
     pub case_sensitive: bool,
+    pub upper_only: bool,
+    pub lower_only: bool,
     pub whole_word: bool,
+    pub spaced: bool,
     pub regex: bool,
     pub any: bool,
 }
@@ -73,11 +79,20 @@ pub fn find_matches(text: &str, query: &str, opts: &SearchOptions) -> Result<Vec
     Ok(out)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Boundary {
+    None,
+    Word,
+    Spaced,
+}
+
 /// A compiled query. `Send + Sync`, so a worker thread can run it over a
 /// huge file block by block (see `texteditor::doc` Replace All on disk).
 pub struct Matcher {
     re: regex::Regex,
-    whole_word: bool,
+    boundary: Boundary,
+    upper_only: bool,
+    lower_only: bool,
 }
 
 impl Matcher {
@@ -88,14 +103,49 @@ impl Matcher {
         } else {
             regex::escape(query)
         };
+        // U / l need to see the text in whatever case it has, so they match
+        // case-insensitively and filter afterwards.
         let re = regex::RegexBuilder::new(&pattern)
             .case_insensitive(!opts.case_sensitive)
             .build()
             .map_err(|e| e.to_string())?;
+        let boundary = if opts.any || regex_mode {
+            Boundary::None
+        } else if opts.spaced {
+            Boundary::Spaced
+        } else if opts.whole_word {
+            Boundary::Word
+        } else {
+            Boundary::None
+        };
         Ok(Self {
             re,
-            whole_word: opts.whole_word && !opts.any && !regex_mode,
+            boundary,
+            upper_only: opts.upper_only && !opts.case_sensitive,
+            lower_only: opts.lower_only && !opts.case_sensitive && !opts.upper_only,
         })
+    }
+
+    fn accepts(&self, text: &str, s: usize, e: usize) -> bool {
+        let found = &text[s..e];
+        if self.upper_only && found.chars().any(char::is_lowercase) {
+            return false;
+        }
+        if self.lower_only && found.chars().any(char::is_uppercase) {
+            return false;
+        }
+        let (Some(first), Some(last)) = (found.chars().next(), found.chars().next_back()) else {
+            return false;
+        };
+        let before = text[..s].chars().next_back();
+        let after = text[e..].chars().next();
+        match self.boundary {
+            Boundary::None => true,
+            Boundary::Spaced => {
+                before.map_or(true, char::is_whitespace) && after.map_or(true, char::is_whitespace)
+            }
+            Boundary::Word => edge_ok(first, before) && edge_ok(last, after),
+        }
     }
 
     /// Calls `f(start_byte, end_byte)` for every non-overlapping match, in
@@ -115,16 +165,9 @@ impl Matcher {
                 pos = next_char_boundary(text, e);
                 continue;
             }
-            if self.whole_word {
-                let before_ok = text[..s]
-                    .chars()
-                    .next_back()
-                    .map_or(true, |c| !is_word_char(c));
-                let after_ok = text[e..].chars().next().map_or(true, |c| !is_word_char(c));
-                if !(before_ok && after_ok) {
-                    pos = next_char_boundary(text, s);
-                    continue;
-                }
+            if !self.accepts(text, s, e) {
+                pos = next_char_boundary(text, s);
+                continue;
             }
             if !f(s, e) {
                 break;
@@ -159,6 +202,17 @@ impl Matcher {
 
 fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
+}
+
+/// Whole-word check for one end of a match. `edge` is the match's own
+/// outermost character, `neighbour` the character just outside it.
+fn edge_ok(edge: char, neighbour: Option<char>) -> bool {
+    match neighbour {
+        None => true,
+        Some(n) if is_word_char(edge) => !is_word_char(n),
+        // Symbol edge: a run of the same symbol is not "standalone".
+        Some(n) => n != edge,
+    }
 }
 
 /// Byte index of the char boundary after `i` (or `text.len()`).
@@ -275,5 +329,41 @@ mod tests {
             ..Default::default()
         };
         assert!(find_matches("abc", "(", &opts).is_err());
+    }
+
+    #[test]
+    fn symbol_whole_word_rejects_longer_runs() {
+        let opts = SearchOptions {
+            whole_word: true,
+            ..Default::default()
+        };
+        let text = "## one\n### two\n#### three\n## four";
+        let m = find_matches(text, "##", &opts).unwrap();
+        assert_eq!(m.len(), 2);
+    }
+
+    #[test]
+    fn spaced_needs_whitespace_on_both_sides() {
+        let opts = SearchOptions {
+            spaced: true,
+            ..Default::default()
+        };
+        let m = find_matches("a ## b ##c (##) ##", "##", &opts).unwrap();
+        assert_eq!(m, vec![(2, 4), (16, 18)]);
+    }
+
+    #[test]
+    fn upper_and_lower_only() {
+        let text = "HELLO Hello hello";
+        let up = SearchOptions {
+            upper_only: true,
+            ..Default::default()
+        };
+        let lo = SearchOptions {
+            lower_only: true,
+            ..Default::default()
+        };
+        assert_eq!(find_matches(text, "hello", &up).unwrap(), vec![(0, 5)]);
+        assert_eq!(find_matches(text, "hello", &lo).unwrap(), vec![(12, 17)]);
     }
 }

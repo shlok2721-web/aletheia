@@ -201,6 +201,18 @@ pub fn is_markdown_path(path: &Path) -> bool {
 }
 
 impl Preview {
+    fn align(md: &MarkdownBuffer, ui: &crate::config::UiConfig) {
+        md.set_alignment(
+            ui.heading_align.justification(),
+            ui.text_align.justification(),
+        );
+    }
+
+    /// Apply the heading / text alignment of `ui` to the rendered view.
+    pub fn apply_alignment(&self, ui: &crate::config::UiConfig) {
+        Self::align(&self.md, ui);
+    }
+
     fn new(path: &Path, hook: DocHook) -> Self {
         let md = Rc::new(MarkdownBuffer::new(crate::style::current_theme()));
         let (match_tag, active_tag) = add_search_tags(md.buffer(), "al-te-md-find");
@@ -217,6 +229,8 @@ impl Preview {
             .css_classes(["al-editor-textview", "al-editor-preview"])
             .build();
         md.set_view(&view);
+        // Same heading / text alignment as the notes reading view.
+        Self::align(&md, &crate::config::UiConfig::load());
         let scroller = gtk::ScrolledWindow::builder()
             .child(&view)
             .hexpand(true)

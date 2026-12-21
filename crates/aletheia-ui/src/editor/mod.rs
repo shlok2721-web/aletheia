@@ -13,6 +13,7 @@
 //! * links in the rendered view are clickable.
 
 mod format;
+pub(crate) mod mdkeys;
 mod toolbar;
 pub use toolbar::{Action, Toolbar};
 
@@ -71,6 +72,11 @@ struct Inner {
     /// Text position (0..1) last handed to the preview as "show this", so a
     /// round trip Edit → View → Edit doesn't nudge the caret.
     last_view_hint: Cell<Option<f64>>,
+    /// Set when the reader scrolled / navigated the preview themselves
+    /// (wheel, keys, scrollbar or mouse drag) since it was last shown. Only
+    /// then does going back to the source move the caret; otherwise the
+    /// caret and scroll position stay exactly where they were.
+    preview_moved: Rc<Cell<bool>>,
     /// `(pane width, content width)` last applied by `fit_column`.
     col_state: Cell<(i32, i32)>,
     current_note: RefCell<Option<NoteId>>,
@@ -228,6 +234,52 @@ impl EditorPane {
             .child(&preview_view)
             .build();
 
+        let preview_moved = Rc::new(Cell::new(false));
+        {
+            let flag = preview_moved.clone();
+            let wheel = gtk::EventControllerScroll::new(
+                gtk::EventControllerScrollFlags::VERTICAL
+                    | gtk::EventControllerScrollFlags::KINETIC,
+            );
+            wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
+            wheel.connect_scroll(move |_, _, _| {
+                flag.set(true);
+                glib::Propagation::Proceed
+            });
+            preview_scroller.add_controller(wheel);
+
+            let flag = preview_moved.clone();
+            let keys = gtk::EventControllerKey::new();
+            keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+            keys.connect_key_pressed(move |_, key, _, _| {
+                if matches!(
+                    key,
+                    gdk::Key::Page_Up
+                        | gdk::Key::Page_Down
+                        | gdk::Key::Home
+                        | gdk::Key::End
+                        | gdk::Key::Up
+                        | gdk::Key::Down
+                        | gdk::Key::space
+                ) {
+                    flag.set(true);
+                }
+                glib::Propagation::Proceed
+            });
+            preview_scroller.add_controller(keys);
+
+            // Scrollbar drags / click-drag in the text.
+            let flag = preview_moved.clone();
+            let drag = gtk::GestureDrag::new();
+            drag.set_propagation_phase(gtk::PropagationPhase::Capture);
+            drag.connect_drag_update(move |_, _, dy| {
+                if dy.abs() > 2.0 {
+                    flag.set(true);
+                }
+            });
+            preview_scroller.add_controller(drag);
+        }
+
         let empty = GtkBox::new(Orientation::Vertical, 6);
         empty.set_valign(Align::Center);
         empty.set_halign(Align::Center);
@@ -293,6 +345,7 @@ impl EditorPane {
                 preview_active_search_tag,
                 fresh_preview: Cell::new(false),
                 last_view_hint: Cell::new(None),
+                preview_moved,
                 col_state: Cell::new((-1, -1)),
                 current_note: RefCell::new(None),
                 autosave_source: RefCell::new(None),
@@ -946,10 +999,16 @@ impl EditorPane {
                 // region visible in the editor right now, the rest follows
                 // in the background (see `aletheia-render-gtk`).
                 if inner.fresh_preview.replace(false) {
+                    inner.preview_moved.set(false);
                     inner.preview.render_new(&text, None);
                 } else {
-                    let hint = self.source_top_fraction();
+                    // Anchor on the caret when it is on screen, so reading
+                    // lands where you were typing; else on the top line.
+                    let hint = self
+                        .source_caret_fraction()
+                        .or_else(|| self.source_top_fraction());
                     inner.last_view_hint.set(hint);
+                    inner.preview_moved.set(false);
                     inner.preview.render_at(&text, hint);
                 }
                 inner.stack.set_visible_child_name("preview");
@@ -985,34 +1044,104 @@ impl EditorPane {
         Self::top_fraction(&self.inner.source_view)
     }
 
-    /// Coming back from the preview: if the reader scrolled it to a
-    /// noticeably different place than we last showed, move the caret and
-    /// the editor there. Within 3 % we leave the caret alone so a quick
-    /// Edit → View → Edit never nudges it.
+    /// Fraction of the way through the source at which the caret sits, but
+    /// only if the caret line is currently visible in the editor.
+    fn source_caret_fraction(&self) -> Option<f64> {
+        let view = &self.inner.source_view;
+        if !view.is_mapped() {
+            return None;
+        }
+        let buf = view.buffer();
+        let total = buf.char_count();
+        if total <= 0 {
+            return None;
+        }
+        let iter = buf.iter_at_mark(&buf.get_insert());
+        let loc = view.iter_location(&iter);
+        let vis = view.visible_rect();
+        if vis.height() <= 1 || loc.y() < vis.y() || loc.y() + loc.height() > vis.y() + vis.height()
+        {
+            return None;
+        }
+        Some((iter.offset() as f64 / total as f64).clamp(0.0, 1.0))
+    }
+
+    /// Coming back from the preview. If the reader did not scroll it, nothing
+    /// moves: the caret and the editor's scroll position are exactly as they
+    /// were. If they did, put the caret on the source line that holds the
+    /// text at the top of the preview (matched by its words, which survives
+    /// the preview being a different length than the Markdown), falling back
+    /// to the proportional position.
     fn sync_source_to_preview(&self) {
         let inner = &self.inner;
-        if inner.fresh_preview.get() {
-            return; // a different note was just loaded; nothing to mirror
+        if inner.fresh_preview.get() || !inner.preview_moved.get() {
+            return;
         }
         let Some(now) = Self::top_fraction(&inner.preview_view) else {
             return;
         };
-        if let Some(shown) = inner.last_view_hint.get() {
-            if (now - shown).abs() < 0.03 {
-                return;
-            }
-        } else if now < 0.01 {
-            return;
-        }
         let buf = &inner.source_buffer;
-        let offset = (now * buf.char_count() as f64) as i32;
+        let estimate = (now * buf.char_count() as f64) as i32;
+        let offset = self.anchor_in_source(estimate).unwrap_or(estimate);
         let mut iter = buf.iter_at_offset(offset);
         iter.set_line_offset(0);
         buf.place_cursor(&iter);
         inner
             .source_view
-            .scroll_to_iter(&mut iter, 0.0, true, 0.0, 0.0);
+            .scroll_to_iter(&mut iter, 0.0, true, 0.0, 0.1);
         inner.last_view_hint.set(Some(now));
+        inner.preview_moved.set(false);
+    }
+
+    /// Char offset of the source line whose text matches the first
+    /// non-trivial line visible at the top of the preview; among several
+    /// matches the one closest to `estimate`.
+    fn anchor_in_source(&self, estimate: i32) -> Option<i32> {
+        let inner = &self.inner;
+        let view = &inner.preview_view;
+        let rect = view.visible_rect();
+        let mut line_iter = view.iter_at_location(rect.x(), rect.y())?;
+        let pbuf = view.buffer();
+        let mut needle = String::new();
+        for _ in 0..40 {
+            let mut start = line_iter;
+            start.set_line_offset(0);
+            let mut end = start;
+            if !end.ends_line() {
+                end.forward_to_line_end();
+            }
+            let t = pbuf.text(&start, &end, false);
+            let t = t.trim();
+            if t.chars().filter(|c| c.is_alphanumeric()).count() >= 4 {
+                needle = t.to_lowercase();
+                break;
+            }
+            if !line_iter.forward_line() {
+                break;
+            }
+        }
+        if needle.is_empty() {
+            return None;
+        }
+        let sbuf = &inner.source_buffer;
+        let text = sbuf.text(&sbuf.start_iter(), &sbuf.end_iter(), false);
+        let mut best: Option<(i32, i32)> = None; // (distance, line start offset)
+        let mut offset = 0i32;
+        for line in text.split('\n') {
+            let len = line.chars().count() as i32;
+            let plain: String = line
+                .chars()
+                .filter(|c| !matches!(c, '#' | '*' | '_' | '`' | '>' | '~' | '=' | '^'))
+                .collect();
+            if plain.trim().to_lowercase().contains(&needle) {
+                let d = (offset - estimate).abs();
+                if best.map_or(true, |(bd, _)| d < bd) {
+                    best = Some((d, offset));
+                }
+            }
+            offset += len + 1;
+        }
+        best.map(|(_, o)| o)
     }
 
     // --- title + autosave -------------------------------------------------
@@ -1131,36 +1260,19 @@ impl EditorPane {
             let alt = mods.contains(gdk::ModifierType::ALT_MASK);
             let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
 
+            // Formatting shortcuts live in `mdkeys`, shared with the text editor.
+            if mdkeys::handle_key(
+                this.inner.source_buffer.upcast_ref(),
+                this.inner.source_view.upcast_ref(),
+                keyval,
+                mods,
+            ) {
+                this.inner.source_view.grab_focus();
+                return glib::Propagation::Stop;
+            }
+
             if ctrl && !alt {
                 if !shift {
-                    if matches!(keyval, gdk::Key::b | gdk::Key::B) {
-                        this.wrap_selection("**", "**");
-                        return glib::Propagation::Stop;
-                    }
-                    if matches!(keyval, gdk::Key::i | gdk::Key::I) {
-                        this.wrap_selection("*", "*");
-                        return glib::Propagation::Stop;
-                    }
-                    if matches!(keyval, gdk::Key::u | gdk::Key::U) {
-                        this.wrap_selection("<u>", "</u>");
-                        return glib::Propagation::Stop;
-                    }
-                    if matches!(keyval, gdk::Key::k | gdk::Key::K) {
-                        this.wrap_selection("[", "](url)");
-                        return glib::Propagation::Stop;
-                    }
-                    if keyval == gdk::Key::grave {
-                        this.wrap_selection("`", "`");
-                        return glib::Propagation::Stop;
-                    }
-                    if keyval == gdk::Key::bracketright {
-                        this.shift_line(true);
-                        return glib::Propagation::Stop;
-                    }
-                    if keyval == gdk::Key::bracketleft {
-                        this.shift_line(false);
-                        return glib::Propagation::Stop;
-                    }
                     if matches!(keyval, gdk::Key::z | gdk::Key::Z) {
                         let buffer = &this.inner.source_buffer;
                         if buffer.can_undo() {
@@ -1176,40 +1288,8 @@ impl EditorPane {
                         return glib::Propagation::Stop;
                     }
                 } else {
-                    if matches!(keyval, gdk::Key::x | gdk::Key::X) {
-                        this.wrap_selection("~~", "~~");
-                        return glib::Propagation::Stop;
-                    }
-                    if matches!(keyval, gdk::Key::m | gdk::Key::M) {
-                        this.wrap_selection("==", "==");
-                        return glib::Propagation::Stop;
-                    }
-                    if matches!(keyval, gdk::Key::h | gdk::Key::H) {
-                        this.cycle_heading();
-                        return glib::Propagation::Stop;
-                    }
-                    if matches!(keyval, gdk::Key::l | gdk::Key::L) {
-                        this.toggle_line_prefix("- ");
-                        return glib::Propagation::Stop;
-                    }
-                    if matches!(keyval, gdk::Key::o | gdk::Key::O) {
-                        this.toggle_line_prefix("1. ");
-                        return glib::Propagation::Stop;
-                    }
-                    if matches!(keyval, gdk::Key::t | gdk::Key::T) {
-                        this.toggle_line_prefix("- [ ] ");
-                        return glib::Propagation::Stop;
-                    }
-                    if matches!(keyval, gdk::Key::q | gdk::Key::Q) {
-                        this.toggle_line_prefix("> ");
-                        return glib::Propagation::Stop;
-                    }
                     if matches!(keyval, gdk::Key::i | gdk::Key::I) {
                         this.open_image_picker();
-                        return glib::Propagation::Stop;
-                    }
-                    if matches!(keyval, gdk::Key::d | gdk::Key::D) {
-                        this.insert_block("\n\n---\n\n", 0);
                         return glib::Propagation::Stop;
                     }
                     if matches!(keyval, gdk::Key::z | gdk::Key::Z) {
@@ -1222,36 +1302,6 @@ impl EditorPane {
                 }
             }
 
-            if ctrl && alt && !shift {
-                match keyval {
-                    gdk::Key::s | gdk::Key::S => {
-                        this.wrap_selection("^", "^");
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::l | gdk::Key::L => {
-                        this.wrap_selection("~", "~");
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::c | gdk::Key::C => {
-                        this.insert_block("\n```\n\n```\n", 5);
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::t | gdk::Key::T => {
-                        this.insert_block("\n| Column A | Column B |\n| --- | --- |\n| | |\n", 0);
-                        return glib::Propagation::Stop;
-                    }
-                    _ => {}
-                }
-            }
-
-            if !ctrl
-                && !alt
-                && !shift
-                && (keyval == gdk::Key::Return || keyval == gdk::Key::KP_Enter)
-                && this.continue_list()
-            {
-                return glib::Propagation::Stop;
-            }
             glib::Propagation::Proceed
         });
         self.inner.source_view.add_controller(keys);
@@ -1277,38 +1327,10 @@ impl EditorPane {
     /// marker instead — the usual way to end a list. Returns `true` if it
     /// handled the key.
     fn continue_list(&self) -> bool {
-        let buf = &self.inner.source_buffer;
-        if buf.selection_bounds().is_some() {
-            return false;
-        }
-        let cursor = buf.iter_at_mark(&buf.get_insert());
-        let mut line_start = cursor;
-        line_start.set_line_offset(0);
-        let before = buf.text(&line_start, &cursor, false).to_string();
-        let Some(prefix) = parse_list_prefix(&before) else {
-            return false;
-        };
-
-        let mut line_end = cursor;
-        if !line_end.ends_line() {
-            line_end.forward_to_line_end();
-        }
-        let after = buf.text(&cursor, &line_end, false).to_string();
-
-        if prefix.content.trim().is_empty() && after.trim().is_empty() {
-            // Empty item: end the list by clearing the marker.
-            let mut start = line_start;
-            let mut end = line_end;
-            buf.delete(&mut start, &mut end);
-            return true;
-        }
-
-        let insert = format!("\n{}{}", prefix.indent, prefix.next_marker());
-        buf.insert_at_cursor(&insert);
-        self.inner
-            .source_view
-            .scroll_mark_onscreen(&buf.get_insert());
-        true
+        mdkeys::continue_list(
+            self.inner.source_buffer.upcast_ref(),
+            self.inner.source_view.upcast_ref(),
+        )
     }
 
     // --- toolbar ----------------------------------------------------------
@@ -1441,31 +1463,8 @@ impl EditorPane {
     /// unwrap it instead. With no selection, insert an empty pair and put
     /// the caret between the delimiters.
     fn wrap_selection(&self, prefix: &str, suffix: &str) {
-        let buf = &self.inner.source_buffer;
-        if let Some((mut start, mut end)) = buf.selection_bounds() {
-            let selected = buf.text(&start, &end, false).to_string();
-            let already = selected.chars().count() >= prefix.chars().count() + suffix.chars().count()
-                && selected.starts_with(prefix)
-                && selected.ends_with(suffix)
-                // `*x*` inside `**x**` must not be mistaken for italic.
-                && !(prefix == "*" && selected.starts_with("**"));
-            let replacement = if already {
-                selected[prefix.len()..selected.len() - suffix.len()].to_string()
-            } else {
-                format!("{prefix}{selected}{suffix}")
-            };
-            buf.begin_user_action();
-            buf.delete(&mut start, &mut end);
-            buf.insert(&mut start, &replacement);
-            buf.end_user_action();
-        } else {
-            let mut iter = buf.iter_at_mark(&buf.get_insert());
-            buf.insert(&mut iter, &format!("{prefix}{suffix}"));
-            let mut caret = buf.iter_at_mark(&buf.get_insert());
-            caret.backward_chars(suffix.chars().count() as i32);
-            buf.place_cursor(&caret);
-        }
-        self.inner.source_view.grab_focus();
+        let (b, v) = (&self.inner.source_buffer, &self.inner.source_view);
+        mdkeys::wrap_selection(b.upcast_ref(), v.upcast_ref(), prefix, suffix);
     }
 
     /// Open the native file chooser and insert a local image as a Markdown
@@ -1533,136 +1532,29 @@ impl EditorPane {
     /// Insert a block of text at the caret; `back` moves the caret that
     /// many characters back from the end of the inserted text.
     fn insert_block(&self, text: &str, back: i32) {
-        let buf = &self.inner.source_buffer;
-        let mut iter = buf.iter_at_mark(&buf.get_insert());
-        buf.insert(&mut iter, text);
-        if back > 0 {
-            let mut caret = buf.iter_at_mark(&buf.get_insert());
-            caret.backward_chars(back);
-            buf.place_cursor(&caret);
-        }
-        self.inner.source_view.grab_focus();
+        let (b, v) = (&self.inner.source_buffer, &self.inner.source_view);
+        mdkeys::insert_block(b.upcast_ref(), v.upcast_ref(), text, back);
     }
 
     /// Add `prefix` at the start of the current line, or remove it if the
     /// line already has it. For the list prefixes (`- `, `1. `, `- [ ] `)
     /// the same kind toggles off, and a *different* list kind is replaced.
     fn toggle_line_prefix(&self, prefix: &str) {
-        let buf = &self.inner.source_buffer;
-        let cursor = buf.iter_at_mark(&buf.get_insert());
-        let mut start = cursor;
-        start.set_line_offset(0);
-        let mut end = cursor;
-        if !end.ends_line() {
-            end.forward_to_line_end();
-        }
-        let line = buf.text(&start, &end, false).to_string();
-        let is_list_action = matches!(prefix, "- " | "1. " | "- [ ] ");
-
-        buf.begin_user_action();
-        if is_list_action {
-            let existing = parse_list_prefix(&line);
-            let indent_chars = existing.as_ref().map_or(0, |p| p.indent.chars().count());
-            let marker_chars = existing.as_ref().map(|p| {
-                p.indent.chars().count()
-                    + p.marker.chars().count()
-                    + if p.task.is_some() { 4 } else { 0 }
-            });
-            let same_kind = existing.as_ref().is_some_and(|p| {
-                let numbered = p.marker.chars().next().is_some_and(|c| c.is_ascii_digit());
-                match prefix {
-                    "1. " => numbered,
-                    "- [ ] " => p.task.is_some(),
-                    _ => !numbered && p.task.is_none(),
-                }
-            });
-            if let Some(total) = marker_chars {
-                let mut s = start;
-                s.forward_chars(indent_chars as i32);
-                let mut e = start;
-                e.forward_chars(total as i32);
-                buf.delete(&mut s, &mut e);
-            }
-            if !same_kind {
-                let mut at = buf.iter_at_mark(&buf.get_insert());
-                at.set_line_offset(0);
-                at.forward_chars(indent_chars as i32);
-                buf.insert(&mut at, prefix);
-            }
-        } else if line.starts_with(prefix) {
-            let mut s = start;
-            let mut e = start;
-            e.forward_chars(prefix.chars().count() as i32);
-            buf.delete(&mut s, &mut e);
-        } else {
-            let mut at = start;
-            buf.insert(&mut at, prefix);
-        }
-        buf.end_user_action();
-        self.inner.source_view.grab_focus();
+        let (b, v) = (&self.inner.source_buffer, &self.inner.source_view);
+        mdkeys::toggle_line_prefix(b.upcast_ref(), v.upcast_ref(), prefix);
     }
 
     /// H1 -> H2 -> H3 -> plain text -> H1 ... on the current line.
     fn cycle_heading(&self) {
-        let buf = &self.inner.source_buffer;
-        let cursor = buf.iter_at_mark(&buf.get_insert());
-        let mut start = cursor;
-        start.set_line_offset(0);
-        let mut end = cursor;
-        if !end.ends_line() {
-            end.forward_to_line_end();
-        }
-        let line = buf.text(&start, &end, false).to_string();
-        let level = heading_level(&line);
-
-        buf.begin_user_action();
-        let mut s = start;
-        if level > 0 {
-            let mut e = start;
-            e.forward_chars(level as i32 + 1); // the #s and the space
-            buf.delete(&mut s, &mut e);
-        }
-        let next = if level >= 3 { 0 } else { level + 1 };
-        if next > 0 {
-            let mut at = buf.iter_at_mark(&buf.get_insert());
-            at.set_line_offset(0);
-            buf.insert(&mut at, &format!("{} ", "#".repeat(next)));
-        }
-        buf.end_user_action();
-        self.inner.source_view.grab_focus();
+        let (b, v) = (&self.inner.source_buffer, &self.inner.source_view);
+        mdkeys::cycle_heading(b.upcast_ref(), v.upcast_ref());
     }
 
     /// Indent / outdent the current line (nested list items need 2 spaces
     /// under a bullet, 3 under a number).
     fn shift_line(&self, indent: bool) {
-        let buf = &self.inner.source_buffer;
-        let cursor = buf.iter_at_mark(&buf.get_insert());
-        let mut start = cursor;
-        start.set_line_offset(0);
-        let mut end = cursor;
-        if !end.ends_line() {
-            end.forward_to_line_end();
-        }
-        let line = buf.text(&start, &end, false).to_string();
-        let step = match parse_list_prefix(&line) {
-            Some(p) if p.marker.chars().next().is_some_and(|c| c.is_ascii_digit()) => 3,
-            _ => 2,
-        };
-        buf.begin_user_action();
-        if indent {
-            let mut at = start;
-            buf.insert(&mut at, &" ".repeat(step));
-        } else {
-            let spaces = line.chars().take_while(|c| *c == ' ').count().min(step);
-            if spaces > 0 {
-                let mut s = start;
-                let mut e = start;
-                e.forward_chars(spaces as i32);
-                buf.delete(&mut s, &mut e);
-            }
-        }
-        buf.end_user_action();
-        self.inner.source_view.grab_focus();
+        let (b, v) = (&self.inner.source_buffer, &self.inner.source_view);
+        mdkeys::shift_line(b.upcast_ref(), v.upcast_ref(), indent);
     }
 
     // --- links in the rendered view ------------------------------------------

@@ -9,7 +9,7 @@
 //! title (+ optional hint) on the left and its control on the right.
 
 use crate::config::{
-    valid_hex, TextAlign, UiConfig, CONTENT_WIDTHS, MAX_TOPBAR_HEIGHT, MAX_UI_SCALE,
+    valid_hex, TextAlign, SEARCH_TOGGLES, UiConfig, CONTENT_WIDTHS, MAX_TOPBAR_HEIGHT, MAX_UI_SCALE,
     MIN_TOPBAR_HEIGHT, MIN_UI_SCALE,
 };
 use crate::state::SharedState;
@@ -366,6 +366,33 @@ pub fn open_page(
     }
     finish_card(&layout);
     content.append(&layout);
+
+    // --- search ---------------------------------------------------------------
+    content.append(&group_title("Search options"));
+    let search = card();
+    for (id, label, title, hint) in SEARCH_TOGGLES {
+        let r = row(&format!("{title}  ·  button “{label}”"), Some(hint));
+        let sw = gtk::Switch::builder()
+            .active(state.ui.borrow().search_toggle_on(id))
+            .valign(gtk::Align::Center)
+            .build();
+        let apply = apply.clone();
+        sw.connect_active_notify(move |s| {
+            let on = s.is_active();
+            apply(&|c| c.set_search_toggle(id, on));
+        });
+        r.append(&sw);
+        search.append(&r);
+    }
+    finish_card(&search);
+    content.append(&search);
+    content.append(&gtk::Label::builder()
+        .label("Shown in the find bar (Ctrl+F). Plain case-insensitive search (i) is always the default when no case button is on.")
+        .halign(gtk::Align::Start)
+        .xalign(0.0)
+        .wrap(true)
+        .css_classes(["al-settings-sub"])
+        .build());
 
     // --- colours --------------------------------------------------------------
     let surfaces = card();

@@ -39,8 +39,13 @@ struct Target {
 struct Inner {
     root: gtk::Box,
     find_entry: gtk::SearchEntry,
+    /// `i` — ignore case. The default; the leader of the case radio group.
+    icase_btn: gtk::ToggleButton,
     case_btn: gtk::ToggleButton,
+    upper_btn: gtk::ToggleButton,
+    lower_btn: gtk::ToggleButton,
     word_btn: gtk::ToggleButton,
+    spaced_btn: gtk::ToggleButton,
     regex_btn: gtk::ToggleButton,
     any_btn: gtk::ToggleButton,
     prev_btn: gtk::Button,
@@ -123,11 +128,23 @@ impl FindBar {
         find_entry.add_css_class("al-search-entry");
         find_row.append(&find_entry);
 
-        let case_btn = toggle("Aa", "Match case");
-        let word_btn = toggle("ab", "Whole word");
+        let icase_btn = toggle("i", "Ignore case (default)");
+        let case_btn = toggle("Aa", "Exact case — match the query's upper/lower case");
+        let upper_btn = toggle("U", "UPPERCASE only — match only where the found text is ALL CAPS");
+        let lower_btn = toggle("l", "lowercase only — match only where the found text is all lowercase");
+        // One case mode at a time: a GTK radio group, `i` is the default.
+        for b in [&case_btn, &upper_btn, &lower_btn] {
+            b.set_group(Some(&icase_btn));
+        }
+        icase_btn.set_active(true);
+        let word_btn = toggle("W", "Whole word — standalone match (`##` is not found inside `###`)");
+        let spaced_btn = toggle("WW", "Spaced — whitespace (or line/text start/end) on both sides");
         let regex_btn = toggle(".*", "Regular expression");
-        let any_btn = toggle("Any", "Any — ignore Whole word/Regex, match the raw text anywhere, even surrounded by punctuation or symbols");
-        for b in [&case_btn, &word_btn, &regex_btn, &any_btn] {
+        let any_btn = toggle("All", "All — ignore W / WW / regex and find the text anywhere, even inside other characters");
+        for b in [
+            &icase_btn, &case_btn, &upper_btn, &lower_btn, &word_btn, &spaced_btn, &regex_btn,
+            &any_btn,
+        ] {
             find_row.append(b);
         }
 
@@ -182,8 +199,12 @@ impl FindBar {
             inner: Rc::new(Inner {
                 root,
                 find_entry,
+                icase_btn,
                 case_btn,
+                upper_btn,
+                lower_btn,
                 word_btn,
+                spaced_btn,
                 regex_btn,
                 any_btn,
                 prev_btn,
@@ -344,10 +365,44 @@ impl FindBar {
         }
     }
 
+    /// Show only the match-mode buttons enabled in Settings → Search options.
+    /// A hidden mode is switched off so it can't silently affect results.
+    fn apply_toggle_visibility(&self) {
+        let cfg = crate::config::UiConfig::load();
+        let i = &self.inner;
+        let on = |id: &str| cfg.search_toggle_on(id);
+        let mut reset_case = false;
+        for (id, btn) in [("aa", &i.case_btn), ("u", &i.upper_btn), ("l", &i.lower_btn)] {
+            let show = on(id);
+            if !show && btn.is_active() {
+                reset_case = true;
+            }
+            btn.set_visible(show);
+        }
+        if reset_case {
+            i.icase_btn.set_active(true);
+        }
+        i.icase_btn
+            .set_visible(on("aa") || on("u") || on("l"));
+        for (id, btn) in [
+            ("w", &i.word_btn),
+            ("ww", &i.spaced_btn),
+            ("re", &i.regex_btn),
+            ("all", &i.any_btn),
+        ] {
+            let show = on(id);
+            if !show {
+                btn.set_active(false);
+            }
+            btn.set_visible(show);
+        }
+    }
+
     /// Show the bar and focus the query field. `with_replace` also opens
     /// the replace row (used for the Ctrl+H shortcut / "⇄" button).
     pub fn open(&self, with_replace: bool) {
         self.inner.guard.set(true);
+        self.apply_toggle_visibility();
         self.inner.root.set_visible(true);
         if with_replace {
             self.inner.replace_toggle.set_active(true);
@@ -377,7 +432,10 @@ impl FindBar {
     fn options(&self) -> SearchOptions {
         SearchOptions {
             case_sensitive: self.inner.case_btn.is_active(),
+            upper_only: self.inner.upper_btn.is_active(),
+            lower_only: self.inner.lower_btn.is_active(),
             whole_word: self.inner.word_btn.is_active(),
+            spaced: self.inner.spaced_btn.is_active(),
             regex: self.inner.regex_btn.is_active(),
             any: self.inner.any_btn.is_active(),
         }
@@ -639,9 +697,25 @@ impl FindBar {
             .find_entry
             .connect_search_changed(move |_| this.refresh());
 
+        // W and WW exclude each other.
+        for (a, b) in [
+            (&self.inner.word_btn, &self.inner.spaced_btn),
+            (&self.inner.spaced_btn, &self.inner.word_btn),
+        ] {
+            let other = b.clone();
+            a.connect_toggled(move |btn| {
+                if btn.is_active() && other.is_active() {
+                    other.set_active(false);
+                }
+            });
+        }
+
         for toggle in [
             &self.inner.case_btn,
+            &self.inner.upper_btn,
+            &self.inner.lower_btn,
             &self.inner.word_btn,
+            &self.inner.spaced_btn,
             &self.inner.regex_btn,
             &self.inner.any_btn,
         ] {

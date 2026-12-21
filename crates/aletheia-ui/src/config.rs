@@ -169,6 +169,40 @@ pub struct UiConfig {
     /// back to the default rather than erroring, same as every other
     /// field here.
     pub theme_name: String,
+    /// Which match-mode buttons the find bar shows, as a comma-separated list
+    /// of ids from [`SEARCH_TOGGLES`]. Hidden modes are never active.
+    pub search_toggles: String,
+}
+
+/// Every find-bar match mode: `(id, button label, settings title, hint)`.
+/// `i` (plain case-insensitive) is the default and has no id: it is simply
+/// "no case mode selected".
+pub const SEARCH_TOGGLES: [(&str, &str, &str, &str); 7] = [
+    ("aa", "Aa", "Exact case (Aa)", "Match the query's exact upper/lower case."),
+    ("u", "U", "UPPERCASE only (U)", "Match only where the found text is ALL CAPS."),
+    ("l", "l", "lowercase only (l)", "Match only where the found text is all lowercase."),
+    ("w", "W", "Whole word (W)", "Standalone match. For symbols too: `##` is not found inside `###`."),
+    ("ww", "WW", "Spaced (WW)", "Whitespace (or start/end of text) on both sides of the match."),
+    ("re", ".*", "Regular expression", "Treat the query as a regex."),
+    ("all", "All", "Anywhere (All)", "Ignore W / WW / regex: find the text anywhere, even inside other characters."),
+];
+
+pub const DEFAULT_SEARCH_TOGGLES: &str = "aa,u,l,w,ww,re,all";
+
+impl UiConfig {
+    /// Whether the find bar should show the button with this id.
+    pub fn search_toggle_on(&self, id: &str) -> bool {
+        self.search_toggles.split(',').any(|t| t.trim() == id)
+    }
+
+    pub fn set_search_toggle(&mut self, id: &str, on: bool) {
+        let list: Vec<&str> = SEARCH_TOGGLES
+            .iter()
+            .map(|t| t.0)
+            .filter(|t| if *t == id { on } else { self.search_toggle_on(t) })
+            .collect();
+        self.search_toggles = list.join(",");
+    }
 }
 
 impl Default for UiConfig {
@@ -195,6 +229,7 @@ impl Default for UiConfig {
             topbar_height: DEFAULT_TOPBAR_HEIGHT,
             last_opened_note: None,
             theme_name: DEFAULT_THEME.into(),
+            search_toggles: DEFAULT_SEARCH_TOGGLES.into(),
         }
     }
 }
@@ -273,6 +308,14 @@ impl UiConfig {
                     if let Ok(v) = value.parse() {
                         cfg.notelist_compact = v;
                     }
+                }
+                "search_toggles" => {
+                    let known: Vec<&str> = value
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|t| SEARCH_TOGGLES.iter().any(|k| k.0 == *t))
+                        .collect();
+                    cfg.search_toggles = known.join(",");
                 }
                 "theme_rev" => {
                     if let Ok(v) = value.parse() {
@@ -395,6 +438,7 @@ impl UiConfig {
              topbar_height={}\n\
              last_opened_note={}\n\
              theme_name={}\n\
+             search_toggles={}\n\
              theme_rev={}\n",
             self.sidebar_width,
             self.notelist_width,
@@ -417,6 +461,7 @@ impl UiConfig {
             self.topbar_height,
             self.last_opened_note.as_deref().unwrap_or(""),
             self.theme_name,
+            self.search_toggles,
             THEME_REV,
         )
     }

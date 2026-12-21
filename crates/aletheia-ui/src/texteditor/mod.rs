@@ -668,6 +668,27 @@ impl TextEditorWindow {
         });
     }
 
+    /// Set body + heading alignment (Justify keeps headings left), save it
+    /// to `ui.conf` like Settings does, and apply it to every open
+    /// rendered Markdown tab.
+    fn set_alignment(&self, align: crate::config::TextAlign) {
+        let ui = {
+            let mut cfg = self.inner.cfg.borrow_mut();
+            cfg.text_align = align;
+            cfg.heading_align = match align {
+                crate::config::TextAlign::Justify => crate::config::TextAlign::Left,
+                a => a,
+            };
+            cfg.save();
+            cfg.clone()
+        };
+        for doc in self.inner.docs.borrow().values() {
+            if let Some(p) = doc.preview() {
+                p.apply_alignment(&ui);
+            }
+        }
+    }
+
     fn wire_keys(&self) {
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -680,6 +701,36 @@ impl TextEditorWindow {
             let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
             let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
             let inner = &this.inner;
+            let alt = mods.contains(gdk::ModifierType::ALT_MASK);
+
+            // Markdown source editor: the same formatting keys as the notes
+            // editor (bold, italic, underline, headings, lists, …). Handled
+            // here, ahead of the window shortcuts, so e.g. Ctrl+Shift+H
+            // formats instead of opening Replace.
+            if let Some(d) = this.active_doc() {
+                if d.is_markdown() && !d.is_viewing() && !d.is_loading() && d.view.has_focus() {
+                    let buf = d.buffer.upcast_ref::<gtk::TextBuffer>();
+                    let view = d.view.upcast_ref::<gtk::TextView>();
+                    if crate::editor::mdkeys::handle_key(buf, view, key, mods) {
+                        return glib::Propagation::Stop;
+                    }
+                }
+                // Rendered Markdown: Ctrl+Alt+L / E / R / J = left / centre /
+                // right / justify (shared with Settings → General).
+                if d.is_viewing() && ctrl && alt && !shift {
+                    let align = match key {
+                        Key::l | Key::L => Some(crate::config::TextAlign::Left),
+                        Key::e | Key::E => Some(crate::config::TextAlign::Center),
+                        Key::r | Key::R => Some(crate::config::TextAlign::Right),
+                        Key::j | Key::J => Some(crate::config::TextAlign::Justify),
+                        _ => None,
+                    };
+                    if let Some(a) = align {
+                        this.set_alignment(a);
+                        return glib::Propagation::Stop;
+                    }
+                }
+            }
             match key {
                 Key::o | Key::O if ctrl => this.open_dialog(),
                 Key::s | Key::S if ctrl && shift => this.save_all(),

@@ -107,6 +107,19 @@ pub const GROUPS: &[Group] = &[
             s("Next / previous tab", &["Ctrl Tab", "Ctrl Shift Tab"]),
             s("Markdown: rendered view / source editor", &["Ctrl E"]),
             s("Markdown: back to rendered view", &["Esc"]),
+            s("Markdown source: bold / italic / underline", &["Ctrl B", "Ctrl I", "Ctrl U"]),
+            s("Markdown source: link / inline code", &["Ctrl K", "Ctrl `"]),
+            s("Markdown source: strikethrough / highlight", &["Ctrl Shift X", "Ctrl Shift M"]),
+            s("Markdown source: cycle heading", &["Ctrl Shift H"]),
+            s(
+                "Markdown source: bullets / numbered / tasks / quote",
+                &["Ctrl Shift L", "Ctrl Shift O", "Ctrl Shift T", "Ctrl Shift Q"],
+            ),
+            s("Markdown source: indent / outdent line", &["Ctrl ]", "Ctrl ["]),
+            s(
+                "Markdown rendered view: align left / centre / right / justify",
+                &["Ctrl Alt L", "Ctrl Alt E", "Ctrl Alt R", "Ctrl Alt J"],
+            ),
             s("Go to line or percentage", &["Ctrl G"]),
             s("Find / find and replace", &["Ctrl F", "Ctrl H"]),
             s(
