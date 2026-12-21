@@ -178,13 +178,48 @@ pub struct UiConfig {
 /// `i` (plain case-insensitive) is the default and has no id: it is simply
 /// "no case mode selected".
 pub const SEARCH_TOGGLES: [(&str, &str, &str, &str); 7] = [
-    ("aa", "Aa", "Exact case (Aa)", "Match the query's exact upper/lower case."),
-    ("u", "U", "UPPERCASE only (U)", "Match only where the found text is ALL CAPS."),
-    ("l", "l", "lowercase only (l)", "Match only where the found text is all lowercase."),
-    ("w", "W", "Whole word (W)", "Standalone match. For symbols too: `##` is not found inside `###`."),
-    ("ww", "WW", "Spaced (WW)", "Whitespace (or start/end of text) on both sides of the match."),
-    ("re", ".*", "Regular expression", "Treat the query as a regex."),
-    ("all", "All", "Anywhere (All)", "Ignore W / WW / regex: find the text anywhere, even inside other characters."),
+    (
+        "aa",
+        "Aa",
+        "Exact case (Aa)",
+        "Match the query's exact upper/lower case.",
+    ),
+    (
+        "u",
+        "U",
+        "UPPERCASE only (U)",
+        "Match only where the found text is ALL CAPS.",
+    ),
+    (
+        "l",
+        "l",
+        "lowercase only (l)",
+        "Match only where the found text is all lowercase.",
+    ),
+    (
+        "w",
+        "W",
+        "Whole word (W)",
+        "Standalone match. For symbols too: `##` is not found inside `###`.",
+    ),
+    (
+        "ww",
+        "WW",
+        "Spaced (WW)",
+        "Whitespace (or start/end of text) on both sides of the match.",
+    ),
+    (
+        "re",
+        ".*",
+        "Regular expression",
+        "Treat the query as a regex.",
+    ),
+    (
+        "all",
+        "All",
+        "Anywhere (All)",
+        "Ignore W / WW / regex: find the text anywhere, even inside other characters.",
+    ),
 ];
 
 pub const DEFAULT_SEARCH_TOGGLES: &str = "aa,u,l,w,ww,re,all";
@@ -199,7 +234,13 @@ impl UiConfig {
         let list: Vec<&str> = SEARCH_TOGGLES
             .iter()
             .map(|t| t.0)
-            .filter(|t| if *t == id { on } else { self.search_toggle_on(t) })
+            .filter(|t| {
+                if *t == id {
+                    on
+                } else {
+                    self.search_toggle_on(t)
+                }
+            })
             .collect();
         self.search_toggles = list.join(",");
     }

@@ -9,8 +9,8 @@
 //! title (+ optional hint) on the left and its control on the right.
 
 use crate::config::{
-    valid_hex, TextAlign, SEARCH_TOGGLES, UiConfig, CONTENT_WIDTHS, MAX_TOPBAR_HEIGHT, MAX_UI_SCALE,
-    MIN_TOPBAR_HEIGHT, MIN_UI_SCALE,
+    valid_hex, TextAlign, UiConfig, CONTENT_WIDTHS, MAX_TOPBAR_HEIGHT, MAX_UI_SCALE,
+    MIN_TOPBAR_HEIGHT, MIN_UI_SCALE, SEARCH_TOGGLES,
 };
 use crate::state::SharedState;
 use crate::style;

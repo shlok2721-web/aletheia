@@ -130,8 +130,7 @@ pub fn continue_list(buf: &gtk::TextBuffer, view: &gtk::TextView) -> bool {
 
     let insert = format!("\n{}{}", prefix.indent, prefix.next_marker());
     buf.insert_at_cursor(&insert);
-    view
-        .scroll_mark_onscreen(&buf.get_insert());
+    view.scroll_mark_onscreen(&buf.get_insert());
     true
 }
 
