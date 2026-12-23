@@ -16,6 +16,17 @@
 //! Syntax colours come from the generated GtkSourceView scheme
 //! (`aletheia_render_gtk::scheme`), i.e. the same palette as the rendered view.
 //!
+//! **Privacy.** Select some text and right-click (or the Menu key) for
+//! "Hide selected text" — see [`Doc::hide_selection`]. It stays fully
+//! visible and editable, nothing is written to the file, but it's left out
+//! of whatever `Ctrl+C` / the native "Copy" item puts on the clipboard,
+//! letting you share a file that's mostly fine to share without also
+//! handing over the few bits of it that aren't. It's remembered across a
+//! close and reopen of the file (`session.rs`), which stores each hidden
+//! span's own text alongside its offset so a file edited elsewhere between
+//! sessions can't cause the wrong text to get hidden on reopen — the
+//! session file is therefore as sensitive as the hidden text itself.
+//!
 //! **Markdown files** (`.md`, `.markdown`, …) additionally own a rendered
 //! preview ([`Preview`], a `MarkdownBuffer`): the document's `widget` is a
 //! small stack with an `edit` page (the coloured source view) and a `view`
@@ -59,6 +70,9 @@ pub enum DocEvent {
     Mode,
     /// A background Markdown render finished (find results can be refreshed).
     Rendered,
+    /// A portion of text was hidden/unhidden (see [`Doc::hide_selection`]).
+    /// The window should persist the session so it survives a restart.
+    Hidden,
 }
 
 pub type DocHook = Rc<dyn Fn(&Path, DocEvent)>;
@@ -291,6 +305,13 @@ pub struct Doc {
     pub widget: gtk::Stack,
     pub match_tag: gtk::TextTag,
     pub active_tag: gtk::TextTag,
+    /// Marks text as hidden from the clipboard (see [`Doc::hide_selection`]).
+    /// Purely an editor/session concept — never written to the file.
+    hidden_tag: gtk::TextTag,
+    /// `(start, end, text)` to re-apply `hidden_tag` to once the file has
+    /// actually finished loading (see [`Doc::finish`]); set once at
+    /// construction from the saved session and consumed there.
+    pending_hidden: RefCell<Vec<(i32, i32, String)>>,
     preview: Option<Preview>,
     /// The user wants the rendered view (Markdown only).
     want_view: Cell<bool>,
@@ -325,6 +346,7 @@ impl Doc {
         path: &Path,
         scheme: Option<&sourceview5::StyleScheme>,
         restore: (usize, usize),
+        hidden_ranges: Vec<(i32, i32, String)>,
         hook: DocHook,
     ) -> Rc<Self> {
         let buffer = sourceview5::Buffer::new(None::<&gtk::TextTagTable>);
@@ -367,6 +389,14 @@ impl Doc {
 
         let (match_tag, active_tag) =
             add_search_tags(buffer.upcast_ref::<gtk::TextBuffer>(), "al-te-find");
+
+        // A soft, distinct background so a hidden span still reads clearly
+        // on screen — only copying it out is blocked, not looking at it.
+        let hidden_tag = gtk::TextTag::builder()
+            .name("al-te-hidden")
+            .background("#4a2a35")
+            .build();
+        buffer.tag_table().add(&hidden_tag);
 
         let widget = gtk::Stack::builder().hexpand(true).vexpand(true).build();
         widget.add_named(&scroller, Some("edit"));
@@ -429,6 +459,8 @@ impl Doc {
             widget,
             match_tag,
             active_tag,
+            hidden_tag,
+            pending_hidden: RefCell::new(hidden_ranges),
             want_view: Cell::new(preview.is_some()),
             preview,
             viewing: Cell::new(false),
@@ -449,55 +481,133 @@ impl Doc {
             restore: Cell::new(restore),
             loader: RefCell::new(None),
         });
-        doc.wire_mode_context_menu();
+        doc.wire_context_menu();
+        doc.wire_clipboard_filter();
         doc
     }
 
-    /// Markdown files only: add "Edit mode" / "Read mode" to the native
-    /// right-click (and Menu key) context menu of both the source and
-    /// rendered views, next to Cut/Copy/Paste — rather than replacing that
-    /// menu with a custom one.
-    fn wire_mode_context_menu(self: &Rc<Self>) {
-        let Some(preview) = &self.preview else {
-            return;
-        };
+    /// `Ctrl+C` and the view's native right-click "Copy" item both end up
+    /// emitting this same `copy-clipboard` signal, so intercepting it here
+    /// covers both: set the clipboard ourselves with any hidden spans left
+    /// out, then stop the default handler so it doesn't overwrite that with
+    /// the unfiltered selection. (Cut and paste are untouched — cutting is
+    /// an explicit delete the user asked for, not a leak of the privacy
+    /// feature, and paste never reads from inside this buffer at all.)
+    fn wire_clipboard_filter(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.view.connect_copy_clipboard(move |view| {
+            let Some(doc) = weak.upgrade() else {
+                return;
+            };
+            let Some(text) = doc.visible_selection_text() else {
+                return;
+            };
+            if let Some(display) = gdk::Display::default() {
+                display.clipboard().set_text(&text);
+            }
+            view.stop_signal_emission_by_name("copy-clipboard");
+        });
+    }
 
-        let group = gio::SimpleActionGroup::new();
+    /// Extra items merged into the source view's native right-click (and
+    /// Menu-key) context menu, next to the built-in Cut/Copy/Paste/Undo/
+    /// Redo — Markdown files get "Edit mode"/"Read mode" (on both the
+    /// source and rendered views); every file gets the privacy toggle
+    /// described on [`Doc::hide_selection`] (source view only: the rendered
+    /// Markdown preview is a separate buffer this doesn't try to track).
+    ///
+    /// `GtkTextView` has no "about to show" hook for this native menu (GTK3's
+    /// `populate-popup` is gone in GTK4), so the toggle's label and enabled
+    /// state are instead kept in step with the current selection as it
+    /// changes — well before a right-click can ever show the menu.
+    fn wire_context_menu(self: &Rc<Self>) {
+        let source_menu = gio::Menu::new();
 
-        let edit_action = gio::SimpleAction::new("edit-mode", None);
+        if let Some(preview) = &self.preview {
+            let group = gio::SimpleActionGroup::new();
+
+            let edit_action = gio::SimpleAction::new("edit-mode", None);
+            {
+                let weak = Rc::downgrade(self);
+                edit_action.connect_activate(move |_, _| {
+                    if let Some(doc) = weak.upgrade() {
+                        doc.set_view_wanted(false);
+                    }
+                });
+            }
+            group.add_action(&edit_action);
+
+            let read_action = gio::SimpleAction::new("read-mode", None);
+            {
+                let weak = Rc::downgrade(self);
+                read_action.connect_activate(move |_, _| {
+                    if let Some(doc) = weak.upgrade() {
+                        doc.set_view_wanted(true);
+                    }
+                });
+            }
+            group.add_action(&read_action);
+
+            let mode_section = gio::Menu::new();
+            mode_section.append(Some("Edit mode"), Some("al-view-mode.edit-mode"));
+            mode_section.append(Some("Read mode"), Some("al-view-mode.read-mode"));
+            source_menu.append_section(None, &mode_section);
+
+            let preview_menu = gio::Menu::new();
+            preview_menu.append_section(None, &mode_section);
+
+            self.view.insert_action_group("al-view-mode", Some(&group));
+            preview
+                .view
+                .insert_action_group("al-view-mode", Some(&group));
+            preview.view.set_extra_menu(Some(&preview_menu));
+        }
+
+        let privacy_group = gio::SimpleActionGroup::new();
+        let toggle = gio::SimpleAction::new("toggle-hidden", None);
+        toggle.set_enabled(false);
         {
             let weak = Rc::downgrade(self);
-            edit_action.connect_activate(move |_, _| {
-                if let Some(doc) = weak.upgrade() {
-                    doc.set_view_wanted(false);
+            toggle.connect_activate(move |_, _| {
+                let Some(doc) = weak.upgrade() else {
+                    return;
+                };
+                if doc.selection_is_hidden() {
+                    doc.unhide_selection();
+                } else {
+                    doc.hide_selection();
                 }
             });
         }
-        group.add_action(&edit_action);
+        privacy_group.add_action(&toggle);
+        self.view.insert_action_group("al-privacy", Some(&privacy_group));
 
-        let read_action = gio::SimpleAction::new("read-mode", None);
+        let privacy_section = gio::Menu::new();
+        privacy_section.append(Some("Hide selected text"), Some("al-privacy.toggle-hidden"));
+        source_menu.append_section(None, &privacy_section);
+
+        self.view.set_extra_menu(Some(&source_menu));
+
         {
             let weak = Rc::downgrade(self);
-            read_action.connect_activate(move |_, _| {
-                if let Some(doc) = weak.upgrade() {
-                    doc.set_view_wanted(true);
+            self.buffer.connect_mark_set(move |_, _, mark| {
+                if !matches!(mark.name().as_deref(), Some("insert" | "selection_bound")) {
+                    return;
                 }
+                let Some(doc) = weak.upgrade() else {
+                    return;
+                };
+                let hidden = doc.has_selection().then(|| doc.selection_is_hidden());
+                toggle.set_enabled(hidden.is_some());
+                let label = if hidden == Some(true) {
+                    "Unhide selected text"
+                } else {
+                    "Hide selected text"
+                };
+                privacy_section.remove(0);
+                privacy_section.insert(0, Some(label), Some("al-privacy.toggle-hidden"));
             });
         }
-        group.add_action(&read_action);
-
-        let section = gio::Menu::new();
-        section.append(Some("Edit mode"), Some("al-view-mode.edit-mode"));
-        section.append(Some("Read mode"), Some("al-view-mode.read-mode"));
-        let menu = gio::Menu::new();
-        menu.append_section(None, &section);
-
-        self.view.insert_action_group("al-view-mode", Some(&group));
-        self.view.set_extra_menu(Some(&menu));
-        preview
-            .view
-            .insert_action_group("al-view-mode", Some(&group));
-        preview.view.set_extra_menu(Some(&menu));
     }
 
     // --- queries ---------------------------------------------------------
@@ -517,6 +627,141 @@ impl Doc {
 
     pub fn blocked_reason(&self) -> Option<String> {
         self.blocked.borrow().clone()
+    }
+
+    // --- privacy: hide selected text from the clipboard -------------------
+    //
+    // This is an editor/session concept only: the tagged span stays exactly
+    // as it is on disk (the file is never touched), it stays fully visible
+    // (just picked out with a background colour) and fully editable — the
+    // only thing that changes is that `Ctrl+C` / Copy leaves it out of what
+    // lands on the clipboard. See [`TextEditorWindow`]'s `copy_filtered`
+    // (`mod.rs`) for the clipboard side, and `session.rs` for how the
+    // ranges survive closing and reopening the file.
+
+    pub fn has_selection(&self) -> bool {
+        self.buffer.has_selection()
+    }
+
+    /// Whether the *entire* current selection is already hidden (used to
+    /// decide the context-menu item's label and what `toggle-hidden` does).
+    /// `false` when there is no selection.
+    pub fn selection_is_hidden(&self) -> bool {
+        let Some((start, end)) = self.buffer.selection_bounds() else {
+            return false;
+        };
+        if start == end || !start.has_tag(&self.hidden_tag) {
+            return false;
+        }
+        let mut iter = start;
+        // The selection is fully hidden iff the tag doesn't toggle off
+        // before `end` — cheap even for a huge selection, since this only
+        // visits actual tag boundaries rather than every character.
+        !iter.forward_to_tag_toggle(Some(&self.hidden_tag)) || iter >= end
+    }
+
+    /// Mark the current selection hidden from the clipboard. A no-op
+    /// without a selection.
+    pub fn hide_selection(&self) {
+        let Some((start, end)) = self.buffer.selection_bounds() else {
+            return;
+        };
+        self.buffer.apply_tag(&self.hidden_tag, &start, &end);
+        (self.hook)(&self.path, DocEvent::Hidden);
+    }
+
+    /// Reveal the current selection to the clipboard again. A no-op without
+    /// a selection.
+    pub fn unhide_selection(&self) {
+        let Some((start, end)) = self.buffer.selection_bounds() else {
+            return;
+        };
+        self.buffer.remove_tag(&self.hidden_tag, &start, &end);
+        (self.hook)(&self.path, DocEvent::Hidden);
+    }
+
+    /// `(start, end, text)` for each span currently marked hidden, in
+    /// buffer order — what `session.rs` persists so hiding survives closing
+    /// and reopening the file, and so a reopen can tell whether the file
+    /// changed elsewhere in the meantime (see [`Doc::apply_pending_hidden`]).
+    pub fn hidden_ranges(&self) -> Vec<(i32, i32, String)> {
+        let text_buffer = self.buffer.upcast_ref::<gtk::TextBuffer>();
+        let mut out = Vec::new();
+        let mut iter = self.buffer.start_iter();
+        let mut open: Option<gtk::TextIter> = iter.has_tag(&self.hidden_tag).then(|| iter.clone());
+        while iter.forward_to_tag_toggle(Some(&self.hidden_tag)) {
+            match open.take() {
+                Some(start) => {
+                    let text = text_buffer.text(&start, &iter, true);
+                    out.push((start.offset(), iter.offset(), text.to_string()));
+                }
+                None => open = Some(iter.clone()),
+            }
+        }
+        if let Some(start) = open {
+            let end = self.buffer.end_iter();
+            let text = text_buffer.text(&start, &end, true);
+            out.push((start.offset(), end.offset(), text.to_string()));
+        }
+        out
+    }
+
+    /// Text of the buffer's current selection with any hidden spans
+    /// removed — what actually goes on the clipboard. `None` without a
+    /// selection.
+    pub fn visible_selection_text(&self) -> Option<String> {
+        let (start, end) = self.buffer.selection_bounds()?;
+        let mut out = String::new();
+        let mut pos = start;
+        while pos < end {
+            let hidden_here = pos.has_tag(&self.hidden_tag);
+            let mut next = pos;
+            if !next.forward_to_tag_toggle(Some(&self.hidden_tag)) || next > end {
+                next = end;
+            }
+            if !hidden_here {
+                out.push_str(
+                    self.buffer
+                        .upcast_ref::<gtk::TextBuffer>()
+                        .text(&pos, &next, true)
+                        .as_str(),
+                );
+            }
+            pos = next;
+        }
+        Some(out)
+    }
+
+    /// Re-apply the hidden ranges carried over from the saved session, once
+    /// the file has actually finished loading (see [`Doc::finish`] — for a
+    /// big file loading progressively, applying them any earlier would mean
+    /// tagging placeholder text that's about to be replaced).
+    ///
+    /// A saved offset is only ever a *claim* about where the hidden text
+    /// was last time. If the file was edited elsewhere since then, that
+    /// offset may now land on something else entirely — re-hiding it there
+    /// would hide text the user never marked, which is worse than not
+    /// re-hiding it at all. So the text actually at that offset now is
+    /// compared against the text that was saved, and the hide is skipped
+    /// (not guessed at elsewhere) when they don't match.
+    fn apply_pending_hidden(&self) {
+        let ranges = self.pending_hidden.take();
+        if ranges.is_empty() {
+            return;
+        }
+        let text_buffer = self.buffer.upcast_ref::<gtk::TextBuffer>();
+        let len = self.buffer.char_count();
+        for (start, end, want) in ranges {
+            if start < 0 || end > len || start >= end {
+                continue;
+            }
+            let start = self.buffer.iter_at_offset(start);
+            let end = self.buffer.iter_at_offset(end);
+            if text_buffer.text(&start, &end, true).as_str() != want.as_str() {
+                continue;
+            }
+            self.buffer.apply_tag(&self.hidden_tag, &start, &end);
+        }
     }
 
     pub fn language_name(&self) -> String {
@@ -864,6 +1109,7 @@ impl Doc {
             self.apply_jump(c, t);
         }
         self.apply_mode();
+        self.apply_pending_hidden();
         (self.hook)(&self.path, DocEvent::Progress);
         (self.hook)(&self.path, DocEvent::Finished);
     }
@@ -878,6 +1124,7 @@ impl Doc {
         // Nothing worth rendering: show the (empty, read-only) source.
         self.want_view.set(false);
         self.apply_mode();
+        self.apply_pending_hidden();
         (self.hook)(&self.path, DocEvent::Progress);
         (self.hook)(&self.path, DocEvent::Finished);
     }

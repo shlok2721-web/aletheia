@@ -14,7 +14,16 @@
 //!   an async prompt and call [`TabBar::close_path`] when the user agrees.
 //! * [`TabBar::connect_closed`] — a tab is gone, drop its document.
 //! * [`TabBar::connect_all_closed`] — the last tab was closed.
+//!
+//! Right-click a tab for a small file-manager-style menu: *Copy file
+//! location*, *Rename…*, *Open in terminal* and *Delete file…*. The first
+//! two are handled locally (clipboard, spawning a terminal emulator); the
+//! other two only touch the window's open document and disk state, so they
+//! are reported up through [`TabBar::connect_rename_requested`] and
+//! [`TabBar::connect_delete_requested`] for the window (`texteditor/mod.rs`)
+//! to carry out.
 
+use crate::widgets::{danger_menu_item, menu_item, menu_separator};
 use aletheia_icons::IconName;
 use gtk::prelude::*;
 use gtk::{Align, Box as GtkBox, Label, Orientation, ScrolledWindow};
@@ -39,10 +48,16 @@ pub struct TabBar {
     row: GtkBox,
     tabs: RefCell<Vec<Rc<OpenTab>>>,
     active: Cell<Option<usize>>,
+    /// The right-click menu's popover. Its content (`gtk::Box` of buttons)
+    /// is rebuilt fresh on every open, since the buttons' callbacks close
+    /// over whichever path was clicked (see [`TabBar::open_context_menu`]).
+    context_menu: gtk::Popover,
     on_activate: RefCell<Option<ActivateHandler>>,
     on_closed: RefCell<Option<PathHandler>>,
     on_close_request: RefCell<Option<CloseRequestHandler>>,
     on_all_closed: RefCell<Option<Box<dyn Fn()>>>,
+    on_rename_requested: RefCell<Option<PathHandler>>,
+    on_delete_requested: RefCell<Option<PathHandler>>,
 }
 
 impl TabBar {
@@ -70,15 +85,31 @@ impl TabBar {
         scroller.add_controller(wheel);
         scroller.set_visible(false);
 
+        // The tab-row context menu. Parented to `row` (rather than the
+        // scroller) so `compute_point` below has a stable, always-present
+        // coordinate space to translate click positions into.
+        let context_menu = gtk::Popover::new();
+        context_menu.set_has_arrow(false);
+        context_menu.set_halign(Align::Start);
+        context_menu.add_css_class("al-context-menu");
+        context_menu.set_parent(&row);
+        {
+            let popover = context_menu.clone();
+            row.connect_destroy(move |_| popover.unparent());
+        }
+
         Rc::new(Self {
             scroller,
             row,
             tabs: RefCell::new(Vec::new()),
             active: Cell::new(None),
+            context_menu,
             on_activate: RefCell::new(None),
             on_closed: RefCell::new(None),
             on_close_request: RefCell::new(None),
             on_all_closed: RefCell::new(None),
+            on_rename_requested: RefCell::new(None),
+            on_delete_requested: RefCell::new(None),
         })
     }
 
@@ -100,6 +131,19 @@ impl TabBar {
 
     pub fn connect_all_closed(self: &Rc<Self>, f: impl Fn() + 'static) {
         *self.on_all_closed.borrow_mut() = Some(Box::new(f));
+    }
+
+    /// "Rename…" was chosen from a tab's right-click menu. The window
+    /// should prompt for a new name and, if accepted, rename the file on
+    /// disk and swap the tab over to the new path.
+    pub fn connect_rename_requested(self: &Rc<Self>, f: impl Fn(&Path) + 'static) {
+        *self.on_rename_requested.borrow_mut() = Some(Box::new(f));
+    }
+
+    /// "Delete file…" was chosen from a tab's right-click menu. The window
+    /// should confirm, then delete the file and close the tab.
+    pub fn connect_delete_requested(self: &Rc<Self>, f: impl Fn(&Path) + 'static) {
+        *self.on_delete_requested.borrow_mut() = Some(Box::new(f));
     }
 
     /// Open `path` as a tab. An already-open file is re-used (never
@@ -334,6 +378,26 @@ impl TabBar {
         }
         row.add_controller(middle);
 
+        // Right-click: file-manager-style context menu.
+        let right = gtk::GestureClick::builder().button(3).build();
+        {
+            let this = self.clone();
+            let row_weak = row.downgrade();
+            right.connect_pressed(move |_, _, x, y| {
+                let Some(row) = row_weak.upgrade() else {
+                    return;
+                };
+                let Some(idx) = this.row_index(&row) else {
+                    return;
+                };
+                let Some(path) = this.tabs.borrow().get(idx).map(|t| t.path.clone()) else {
+                    return;
+                };
+                this.open_context_menu(&path, &row, x, y);
+            });
+        }
+        row.add_controller(right);
+
         {
             let this = self.clone();
             let row_weak = row.downgrade();
@@ -356,6 +420,85 @@ impl TabBar {
 
     fn row_index(&self, row: &GtkBox) -> Option<usize> {
         self.tabs.borrow().iter().position(|t| &t.row == row)
+    }
+
+    /// Build and show the right-click menu for the tab at `path`. Rebuilt
+    /// from scratch on every open (cheap: four buttons) so each button's
+    /// callback can simply close over `path` by value.
+    fn open_context_menu(self: &Rc<Self>, path: &Path, row: &GtkBox, x: f64, y: f64) {
+        let popover = self.context_menu.clone();
+        let menu = GtkBox::new(Orientation::Vertical, 0);
+
+        let copy_loc = menu_item("Copy file location");
+        {
+            let popover = popover.clone();
+            let path = path.to_path_buf();
+            copy_loc.connect_clicked(move |_| {
+                popover.popdown();
+                if let Some(display) = gdk::Display::default() {
+                    display.clipboard().set_text(&path.display().to_string());
+                }
+            });
+        }
+        menu.append(&copy_loc);
+
+        let rename = menu_item("Rename…");
+        {
+            let this = self.clone();
+            let popover = popover.clone();
+            let path = path.to_path_buf();
+            rename.connect_clicked(move |_| {
+                popover.popdown();
+                if let Some(f) = this.on_rename_requested.borrow().as_ref() {
+                    f(&path);
+                }
+            });
+        }
+        menu.append(&rename);
+
+        let terminal = menu_item("Open in terminal");
+        {
+            let popover = popover.clone();
+            let dir = path
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| path.to_path_buf());
+            terminal.connect_clicked(move |_| {
+                popover.popdown();
+                open_terminal_at(&dir);
+            });
+        }
+        menu.append(&terminal);
+
+        menu.append(&menu_separator());
+
+        let delete = danger_menu_item("Delete file…");
+        {
+            let this = self.clone();
+            let popover = popover.clone();
+            let path = path.to_path_buf();
+            delete.connect_clicked(move |_| {
+                popover.popdown();
+                if let Some(f) = this.on_delete_requested.borrow().as_ref() {
+                    f(&path);
+                }
+            });
+        }
+        menu.append(&delete);
+
+        popover.set_child(Some(&menu));
+        let Some(point) =
+            row.compute_point(&self.row, &gtk::graphene::Point::new(x as f32, y as f32))
+        else {
+            return;
+        };
+        popover.set_pointing_to(Some(&gdk::Rectangle::new(
+            point.x() as i32,
+            point.y() as i32,
+            1,
+            1,
+        )));
+        popover.popup();
     }
 
     fn restyle_active(&self) {
@@ -392,4 +535,38 @@ impl TabBar {
 /// is one tab.
 pub fn canonicalize_best_effort(p: &Path) -> PathBuf {
     std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+}
+
+/// Best-effort "open a terminal here". There's no desktop-agnostic portal
+/// for this, so try a handful of common terminal emulators in turn — `foot`
+/// first, since that's what this project actually uses — and give up
+/// quietly if none of them is installed. Each candidate is spawned with
+/// `dir` as its own working directory, which is enough for its shell to
+/// start there — no "--working-directory" flag needed.
+fn open_terminal_at(dir: &Path) {
+    const CANDIDATES: &[&str] = &[
+        "foot",
+        "gnome-terminal",
+        "konsole",
+        "xfce4-terminal",
+        "tilix",
+        "alacritty",
+        "kitty",
+        "x-terminal-emulator",
+        "xterm",
+    ];
+    for bin in CANDIDATES {
+        match std::process::Command::new(bin).current_dir(dir).spawn() {
+            Ok(mut child) => {
+                // Reap it once it exits (off the UI thread) instead of
+                // leaving a zombie process behind.
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                return;
+            }
+            Err(_) => continue,
+        }
+    }
+    log::warn!("no terminal emulator found to open at {}", dir.display());
 }

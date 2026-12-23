@@ -1,7 +1,12 @@
 //! Saved state of the text editor: which files are open as tabs, which one
-//! is active, and where the caret / scroll position was in each. Stored as
+//! is active, where the caret / scroll position was in each, and which
+//! spans (if any) are marked hidden from the clipboard. Stored as
 //! `~/.config/aletheia/text-editor.json`, separate from the notes UI config.
-//! Only paths and positions are stored — file contents are never copied.
+//! Paths and positions are the bulk of it; a hidden span additionally
+//! carries its own text (see [`TabState::hidden_ranges`]) so a reopen can
+//! detect the file having changed elsewhere in the meantime — this file is
+//! therefore not something to treat as non-sensitive just because the rest
+//! of the session data is.
 
 use crate::config::config_dir;
 use serde::{Deserialize, Serialize};
@@ -20,6 +25,14 @@ pub struct TabState {
     /// the rendered view.
     #[serde(default)]
     pub edit: bool,
+    /// `(start, end, text)` for spans marked hidden from the clipboard (see
+    /// `doc::Doc::hide_selection`) — editor-only state, the file on disk is
+    /// never touched by hiding/unhiding. The text is kept alongside the
+    /// offsets (rather than just the offsets) so a reopen can tell whether
+    /// the file changed elsewhere in the meantime and, if so, decline to
+    /// hide whatever's now sitting at that old offset instead of guessing.
+    #[serde(default)]
+    pub hidden_ranges: Vec<(i32, i32, String)>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -102,6 +115,14 @@ impl Session {
             .find(|t| t.path == path)
             .map(|t| (t.cursor_line, t.top_line))
             .unwrap_or((0, 0))
+    }
+
+    pub fn hidden_ranges_of(&self, path: &std::path::Path) -> Vec<(i32, i32, String)> {
+        self.tabs
+            .iter()
+            .find(|t| t.path == path)
+            .map(|t| t.hidden_ranges.clone())
+            .unwrap_or_default()
     }
 }
 

@@ -18,6 +18,12 @@
 //!   window.
 //! * Big files open at once and fill in progressively — see [`bigfile`] and
 //!   [`doc`].
+//! * Right-click a tab for a file-manager-style menu: copy its file
+//!   location, rename it, open a terminal in its folder, or delete it from
+//!   disk (see [`tabs::TabBar`]'s doc comment).
+//! * Select some text and right-click (or the Menu key) in the editor itself
+//!   for "Hide selected text" — keeps it on screen and in the file, but out
+//!   of the clipboard; see [`doc::Doc::hide_selection`].
 //!
 //! Shortcuts: Ctrl+O open · Ctrl+S save · Ctrl+Shift+S save all · Ctrl+W close
 //! tab · Ctrl+Tab / Ctrl+Shift+Tab (or Ctrl+PgDn/PgUp) switch tabs · Ctrl+G
@@ -32,7 +38,7 @@ mod tabs;
 
 use crate::config::UiConfig;
 use crate::style;
-use crate::widgets::{prompt_text, FindBar};
+use crate::widgets::{confirm, prompt_text, FindBar};
 use doc::{Doc, DocEvent, DocHook, Jump};
 use gio::prelude::*;
 use gtk::prelude::*;
@@ -253,6 +259,10 @@ impl TextEditorWindow {
                         this.inner.find_bar.refresh_if_open();
                     }
                 }
+                // Hide/unhide never changes the file, so there's no other
+                // event to piggyback the session save on the way Dirty does
+                // for an actual edit — save it directly.
+                DocEvent::Hidden => this.persist_session(),
             }
         })
     }
@@ -308,6 +318,20 @@ impl TextEditorWindow {
                 _ => true,
             }
         });
+
+        let weak = self.weak();
+        self.inner.tabs.connect_rename_requested(move |path| {
+            if let Some(this) = Self::from_weak(&weak) {
+                this.rename_tab(path);
+            }
+        });
+
+        let weak = self.weak();
+        self.inner.tabs.connect_delete_requested(move |path| {
+            if let Some(this) = Self::from_weak(&weak) {
+                this.delete_tab(path);
+            }
+        });
     }
 
     /// Make `path`'s document the visible one, creating and loading it the
@@ -318,7 +342,14 @@ impl TextEditorWindow {
             Some(d) => d,
             None => {
                 let restore = self.inner.session.borrow().position_of(path);
-                let doc = Doc::new(path, self.inner.scheme.as_ref(), restore, self.make_hook());
+                let hidden = self.inner.session.borrow().hidden_ranges_of(path);
+                let doc = Doc::new(
+                    path,
+                    self.inner.scheme.as_ref(),
+                    restore,
+                    hidden,
+                    self.make_hook(),
+                );
                 self.inner
                     .stack
                     .add_named(&doc.widget, Some(&path.display().to_string()));
@@ -412,6 +443,94 @@ impl TextEditorWindow {
                 }
             },
         );
+    }
+
+    // --- tab context menu (rename / delete on disk) ------------------------
+
+    /// "Rename…" from a tab's right-click menu. Renaming out from under an
+    /// unsaved buffer is more surprising than useful, so this just asks for
+    /// save-or-discard first instead of trying to carry edits over.
+    fn rename_tab(&self, path: &Path) {
+        if self
+            .inner
+            .docs
+            .borrow()
+            .get(path)
+            .is_some_and(|d| d.is_dirty())
+        {
+            self.show_error("Save or discard changes to this file before renaming it.");
+            return;
+        }
+        let old = path.to_path_buf();
+        let current_name = file_name(&old);
+        let weak = self.weak();
+        prompt_text(
+            Some(self.inner.window.upcast_ref::<gtk::Window>()),
+            "Rename file",
+            &current_name,
+            "Rename",
+            move |name| {
+                if let Some(this) = Self::from_weak(&weak) {
+                    this.perform_rename(&old, &name);
+                }
+            },
+        );
+    }
+
+    fn perform_rename(&self, old: &Path, new_name: &str) {
+        if new_name.contains(std::path::MAIN_SEPARATOR) {
+            self.show_error("That's not a valid file name.");
+            return;
+        }
+        let new_path = match old.parent() {
+            Some(dir) => dir.join(new_name),
+            None => PathBuf::from(new_name),
+        };
+        if new_path.as_path() == old {
+            return;
+        }
+        if new_path.exists() {
+            self.show_error(&format!("“{}” already exists.", file_name(&new_path)));
+            return;
+        }
+        if let Err(e) = std::fs::rename(old, &new_path) {
+            self.show_error(&format!("Couldn't rename “{}”: {e}", file_name(old)));
+            return;
+        }
+        // No unsaved changes to carry over (checked before the prompt was
+        // shown), so the simplest correct thing is to close the old tab and
+        // open the new path fresh — this reuses all the normal doc/stack/
+        // session bookkeeping instead of duplicating it here.
+        let was_active = self.inner.tabs.active_path().as_deref() == Some(old);
+        self.inner.tabs.close_path(old);
+        self.inner.tabs.open(&new_path, was_active);
+    }
+
+    /// "Delete file…" from a tab's right-click menu: confirm, then delete
+    /// unconditionally — any unsaved changes are moot once the file is gone.
+    fn delete_tab(&self, path: &Path) {
+        let name = file_name(path);
+        let path = path.to_path_buf();
+        let weak = self.weak();
+        confirm(
+            Some(self.inner.window.upcast_ref::<gtk::Window>()),
+            &format!("Delete “{name}”?"),
+            "This permanently deletes the file from disk. This can't be undone.",
+            "Delete",
+            move || {
+                if let Some(this) = Self::from_weak(&weak) {
+                    this.perform_delete(&path);
+                }
+            },
+        );
+    }
+
+    fn perform_delete(&self, path: &Path) {
+        if let Err(e) = std::fs::remove_file(path) {
+            self.show_error(&format!("Couldn't delete “{}”: {e}", file_name(path)));
+            return;
+        }
+        self.inner.tabs.close_path(path);
     }
 
     // --- actions ----------------------------------------------------------
@@ -560,11 +679,16 @@ impl TextEditorWindow {
                         Some(d) => d.is_markdown() && !d.wants_view(),
                         None => saved.edit_of(&path),
                     };
+                    let hidden_ranges = match docs.get(&path) {
+                        Some(d) => d.hidden_ranges(),
+                        None => saved.hidden_ranges_of(&path),
+                    };
                     TabState {
                         path,
                         cursor_line,
                         top_line,
                         edit,
+                        hidden_ranges,
                     }
                 })
                 .collect()
