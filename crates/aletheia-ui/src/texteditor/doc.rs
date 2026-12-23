@@ -580,7 +580,8 @@ impl Doc {
             });
         }
         privacy_group.add_action(&toggle);
-        self.view.insert_action_group("al-privacy", Some(&privacy_group));
+        self.view
+            .insert_action_group("al-privacy", Some(&privacy_group));
 
         let privacy_section = gio::Menu::new();
         privacy_section.append(Some("Hide selected text"), Some("al-privacy.toggle-hidden"));
@@ -688,14 +689,14 @@ impl Doc {
         let text_buffer = self.buffer.upcast_ref::<gtk::TextBuffer>();
         let mut out = Vec::new();
         let mut iter = self.buffer.start_iter();
-        let mut open: Option<gtk::TextIter> = iter.has_tag(&self.hidden_tag).then(|| iter.clone());
+        let mut open: Option<gtk::TextIter> = iter.has_tag(&self.hidden_tag).then_some(iter);
         while iter.forward_to_tag_toggle(Some(&self.hidden_tag)) {
             match open.take() {
                 Some(start) => {
                     let text = text_buffer.text(&start, &iter, true);
                     out.push((start.offset(), iter.offset(), text.to_string()));
                 }
-                None => open = Some(iter.clone()),
+                None => open = Some(iter),
             }
         }
         if let Some(start) = open {
