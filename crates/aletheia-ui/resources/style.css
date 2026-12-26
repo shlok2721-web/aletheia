@@ -1127,14 +1127,19 @@ window.al-vault passwordentry:focus-within {
 
 /* Editor tabs */
 .al-tab-bar { padding: 4px 8px 0 8px; }
-.al-tab { padding: 4px 10px; border-radius: 6px 6px 0 0; opacity: 0.7; }
+.al-tab { padding: 5px 6px 5px 8px; border-radius: 8px 8px 0 0; border-bottom: 2px solid transparent; opacity: 0.7; }
 .al-tab:hover { opacity: 1; }
-.al-tab.active { opacity: 1; background: alpha(currentColor, 0.08); }
+.al-tab.active { opacity: 1; background: alpha(currentColor, 0.08); border-bottom-color: @al_accent; }
+.al-tab-list-button > button { min-width: 26px; min-height: 26px; padding: 0; background: none; border: none; box-shadow: none; }
+.al-tab-list-button > button:hover { background: alpha(currentColor, 0.08); }
+.al-tab-list-folder { opacity: 0.55; font-size: 8.5pt; }
 .al-tab-dirty-dot { color: @accent_color; }
 
 /* Text editor mode (`aletheia --text-editor`) */
 .al-textedit-status { padding: 3px 14px; border-top: 1px solid alpha(currentColor, 0.08); }
 .al-textedit-status-label { opacity: 0.65; font-size: 9pt; }
+.al-textedit-check { font-size: 9pt; min-height: 0; padding: 0 6px; background: none; border: none; box-shadow: none; color: @al_text_muted; }
+.al-textedit-check:hover { color: @al_accent; }
 .al-textedit-scroller { border: none; }
 .al-tab-bar-row { padding-bottom: 0; }
 .al-tab-close { opacity: 0.5; min-width: 16px; min-height: 16px; padding: 0; }

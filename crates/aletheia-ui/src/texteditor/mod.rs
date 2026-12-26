@@ -32,13 +32,16 @@
 //! Esc back to rendered, Home/End top/bottom of the rendered view.
 
 mod bigfile;
+mod checker;
 mod doc;
+mod lint;
 mod session;
 mod tabs;
 
 use crate::config::UiConfig;
 use crate::style;
 use crate::widgets::{confirm, prompt_text, FindBar};
+use checker::Checker;
 use doc::{Doc, DocEvent, DocHook, Jump};
 use gio::prelude::*;
 use gtk::prelude::*;
@@ -63,6 +66,9 @@ struct Inner {
     pos_label: gtk::Label,
     lang_label: gtk::Label,
     msg_label: gtk::Label,
+    /// Status-bar syntax summary of the active Python / shell file.
+    check_button: gtk::Button,
+    checkers: RefCell<HashMap<PathBuf, Rc<Checker>>>,
     cfg: Rc<RefCell<UiConfig>>,
     scheme: Option<sourceview5::StyleScheme>,
     /// Session as read at start-up: caret/scroll positions for restored tabs.
@@ -106,24 +112,28 @@ impl TextEditorWindow {
         stack.set_visible_child_name("empty");
 
         let find_bar = FindBar::new();
-        find_bar.widget().set_halign(gtk::Align::Fill);
-        find_bar.widget().set_valign(gtk::Align::Start);
-        let overlay = gtk::Overlay::new();
-        overlay.set_child(Some(&stack));
-        overlay.add_overlay(find_bar.widget());
 
         let msg_label = status_label(true);
         let pos_label = status_label(false);
         let lang_label = status_label(false);
         let status = gtk::Box::new(gtk::Orientation::Horizontal, 18);
         status.add_css_class("al-textedit-status");
+        let check_button = gtk::Button::builder()
+            .css_classes(["al-textedit-check"])
+            .visible(false)
+            .focus_on_click(false)
+            .build();
         status.append(&msg_label);
+        status.append(&check_button);
         status.append(&pos_label);
         status.append(&lang_label);
 
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.append(tabs.widget());
-        root.append(&overlay);
+        // Above the document, not floating over it: an overlay would cover
+        // matches in the first lines.
+        root.append(find_bar.widget());
+        root.append(&stack);
         root.append(&status);
         window.set_child(Some(&root));
 
@@ -137,6 +147,8 @@ impl TextEditorWindow {
                 pos_label,
                 lang_label,
                 msg_label,
+                check_button,
+                checkers: RefCell::new(HashMap::new()),
                 cfg,
                 scheme,
                 session: RefCell::new(session.clone()),
@@ -281,6 +293,7 @@ impl TextEditorWindow {
             let Some(this) = Self::from_weak(&weak) else {
                 return;
             };
+            this.inner.checkers.borrow_mut().remove(path);
             let doc = this.inner.docs.borrow_mut().remove(path);
             if let Some(doc) = doc {
                 this.inner.stack.remove(&doc.widget);
@@ -361,6 +374,17 @@ impl TextEditorWindow {
                 if doc.is_markdown() && self.inner.session.borrow().edit_of(path) {
                     doc.set_view_wanted(false);
                 }
+                // Before loading, so it sees the text arrive.
+                let weak = self.weak();
+                let checker = Checker::attach(&doc, move || {
+                    if let Some(this) = Self::from_weak(&weak) {
+                        this.update_check_status();
+                    }
+                });
+                self.inner
+                    .checkers
+                    .borrow_mut()
+                    .insert(path.to_path_buf(), checker);
                 // Lazy: the file is read here, the first time its tab is shown.
                 doc.load();
                 doc
@@ -499,11 +523,10 @@ impl TextEditorWindow {
         }
         // No unsaved changes to carry over (checked before the prompt was
         // shown), so the simplest correct thing is to close the old tab and
-        // open the new path fresh — this reuses all the normal doc/stack/
+        // open the new path fresh in the same position — this reuses all the normal doc/stack/
         // session bookkeeping instead of duplicating it here.
-        let was_active = self.inner.tabs.active_path().as_deref() == Some(old);
-        self.inner.tabs.close_path(old);
-        self.inner.tabs.open(&new_path, was_active);
+        self.inner.tabs.replace(old, &new_path);
+        self.persist_session();
     }
 
     /// "Delete file…" from a tab's right-click menu: confirm, then delete
@@ -635,7 +658,25 @@ impl TextEditorWindow {
 
     // --- status bar ---------------------------------------------------------
 
+    fn active_checker(&self) -> Option<Rc<Checker>> {
+        let path = self.inner.tabs.active_path()?;
+        self.inner.checkers.borrow().get(&path).cloned()
+    }
+
+    fn update_check_status(&self) {
+        let button = &self.inner.check_button;
+        match self.active_checker().and_then(|c| c.summary()) {
+            Some((label, tooltip)) => {
+                button.set_label(&label);
+                button.set_tooltip_text(Some(&tooltip));
+                button.set_visible(true);
+            }
+            None => button.set_visible(false),
+        }
+    }
+
     fn update_status(&self) {
+        self.update_check_status();
         let Some(doc) = self.active_doc() else {
             self.inner.pos_label.set_label("");
             self.inner.lang_label.set_label("");
@@ -716,6 +757,13 @@ impl TextEditorWindow {
     // --- window & keys --------------------------------------------------------
 
     fn wire_window(&self) {
+        let weak = self.weak();
+        self.inner.check_button.connect_clicked(move |_| {
+            if let Some(checker) = Self::from_weak(&weak).and_then(|t| t.active_checker()) {
+                checker.goto_next();
+            }
+        });
+
         let weak = self.weak();
         self.inner.window.connect_close_request(move |_| {
             let Some(this) = Self::from_weak(&weak) else {
@@ -826,6 +874,11 @@ impl TextEditorWindow {
             let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
             let inner = &this.inner;
             let alt = mods.contains(gdk::ModifierType::ALT_MASK);
+
+            // Typing, Esc, Home and End belong to the file list while it's up.
+            if inner.tabs.list_is_open() {
+                return glib::Propagation::Proceed;
+            }
 
             // Markdown source editor: the same formatting keys as the notes
             // editor (bold, italic, underline, headings, lists, …). Handled

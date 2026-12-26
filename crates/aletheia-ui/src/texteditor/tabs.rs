@@ -15,6 +15,10 @@
 //! * [`TabBar::connect_closed`] — a tab is gone, drop its document.
 //! * [`TabBar::connect_all_closed`] — the last tab was closed.
 //!
+//! Every tab is the same width (about [`TITLE_CHARS`] characters of title):
+//! with many files open the row scrolls sideways instead of squeezing names.
+//! The button at its end lists all open files, with a filter field.
+//!
 //! Right-click a tab for a small file-manager-style menu: *Copy file
 //! location*, *Rename…*, *Open in terminal* and *Delete file…*. The first
 //! two are handled locally (clipboard, spawning a terminal emulator); the
@@ -24,10 +28,11 @@
 //! to carry out.
 
 use crate::widgets::{danger_menu_item, menu_item, menu_separator};
-use aletheia_icons::IconName;
+use aletheia_icons::{IconName, IconVariant};
 use gtk::prelude::*;
 use gtk::{Align, Box as GtkBox, Label, Orientation, ScrolledWindow};
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -37,13 +42,20 @@ struct OpenTab {
     loaded: Cell<bool>,
     row: GtkBox,
     dot: gtk::Image,
+    label: Label,
 }
+
+/// Width of a tab's title, in characters.
+const TITLE_CHARS: i32 = 15;
 
 type ActivateHandler = Box<dyn Fn(&Path, bool)>;
 type PathHandler = Box<dyn Fn(&Path)>;
 type CloseRequestHandler = Box<dyn Fn(&Path) -> bool>;
 
 pub struct TabBar {
+    /// The scrolling tab row plus the "all open files" button.
+    bar: GtkBox,
+    list_button: gtk::MenuButton,
     scroller: ScrolledWindow,
     row: GtkBox,
     tabs: RefCell<Vec<Rc<OpenTab>>>,
@@ -68,7 +80,7 @@ impl TabBar {
             .child(&row)
             .hscrollbar_policy(gtk::PolicyType::External)
             .vscrollbar_policy(gtk::PolicyType::Never)
-            .css_classes(["al-tab-bar"])
+            .hexpand(true)
             .build();
         // Mouse wheel over the bar scrolls it sideways.
         let wheel = gtk::EventControllerScroll::new(
@@ -76,14 +88,34 @@ impl TabBar {
         );
         {
             let scroller = scroller.clone();
-            wheel.connect_scroll(move |_, dx, dy| {
+            wheel.connect_scroll(move |ctrl, dx, dy| {
+                // A wheel reports notches, a touchpad reports pixels.
+                let touchpad = ctrl
+                    .current_event_device()
+                    .is_some_and(|d| d.source() == gdk::InputSource::Touchpad);
+                let step = if touchpad { 1.0 } else { 90.0 };
                 let adj = scroller.hadjustment();
-                adj.set_value(adj.value() + (dx + dy) * 48.0);
+                adj.set_value(adj.value() + (dx + dy) * step);
                 glib::Propagation::Stop
             });
         }
         scroller.add_controller(wheel);
-        scroller.set_visible(false);
+
+        let chevron =
+            gtk::Image::from_resource(&IconName::ChevronDown.resource_path(IconVariant::Default));
+        chevron.set_pixel_size(14);
+        let list_button = gtk::MenuButton::builder()
+            .child(&chevron)
+            .tooltip_text("All open files")
+            .valign(Align::Center)
+            .css_classes(["al-tab-list-button"])
+            .build();
+
+        let bar = GtkBox::new(Orientation::Horizontal, 4);
+        bar.add_css_class("al-tab-bar");
+        bar.append(&scroller);
+        bar.append(&list_button);
+        bar.set_visible(false);
 
         // The tab-row context menu. Parented to `row` (rather than the
         // scroller) so `compute_point` below has a stable, always-present
@@ -98,7 +130,9 @@ impl TabBar {
             row.connect_destroy(move |_| popover.unparent());
         }
 
-        Rc::new(Self {
+        let this = Rc::new(Self {
+            bar,
+            list_button,
             scroller,
             row,
             tabs: RefCell::new(Vec::new()),
@@ -110,11 +144,23 @@ impl TabBar {
             on_all_closed: RefCell::new(None),
             on_rename_requested: RefCell::new(None),
             on_delete_requested: RefCell::new(None),
-        })
+        });
+
+        // The file list is built each time it is opened, so it is never stale.
+        let popover = gtk::Popover::new();
+        popover.add_css_class("al-tab-list");
+        let weak = Rc::downgrade(&this);
+        popover.connect_show(move |popover| {
+            if let Some(this) = weak.upgrade() {
+                this.fill_file_list(popover);
+            }
+        });
+        this.list_button.set_popover(Some(&popover));
+        this
     }
 
-    pub fn widget(&self) -> &ScrolledWindow {
-        &self.scroller
+    pub fn widget(&self) -> &GtkBox {
+        &self.bar
     }
 
     pub fn connect_activate(self: &Rc<Self>, f: impl Fn(&Path, bool) + 'static) {
@@ -150,23 +196,173 @@ impl TabBar {
     /// duplicated); with `activate == false` the tab is appended unloaded and
     /// the current tab stays active.
     pub fn open(self: &Rc<Self>, path: &Path, activate: bool) {
-        let path = canonicalize_best_effort(path);
-        if let Some(idx) = self.index_of(&path) {
-            if activate {
-                self.activate(idx);
-            }
-            return;
+        let index = self.append(&canonicalize_best_effort(path));
+        self.update_titles();
+        if activate {
+            self.activate(index);
         }
-        let tab = self.build_tab(path);
+    }
+
+    /// Add an unloaded tab for `path` (or find the existing one) and return
+    /// its position. Nothing is read from the file.
+    fn append(self: &Rc<Self>, path: &Path) -> usize {
+        if let Some(index) = self.index_of(path) {
+            return index;
+        }
+        let tab = self.build_tab(path.to_path_buf());
         self.row.append(&tab.row);
         self.tabs.borrow_mut().push(tab);
-        self.scroller.set_visible(true);
-        if activate {
-            let idx = self.tabs.borrow().len() - 1;
-            self.activate(idx);
-        } else {
-            self.restyle_active();
+        self.bar.set_visible(true);
+        self.len() - 1
+    }
+
+    /// Swap the tab of `old` for one on `new`, in the same position. The new
+    /// tab is activated only if the old one was active, so no other file gets
+    /// loaded along the way.
+    pub fn replace(self: &Rc<Self>, old: &Path, new: &Path) {
+        let Some(position) = self.index_of(old) else {
+            return;
+        };
+        let was_active = self.active.get() == Some(position);
+        self.open(new, was_active);
+        // `old` is no longer active here, so closing it activates nothing.
+        self.close_path(old);
+        if let Some(from) = self.index_of(&canonicalize_best_effort(new)) {
+            self.move_tab(from, position);
         }
+    }
+
+    fn move_tab(&self, from: usize, to: usize) {
+        let active = self.active_path();
+        {
+            let mut tabs = self.tabs.borrow_mut();
+            if from >= tabs.len() || to >= tabs.len() || from == to {
+                return;
+            }
+            let tab = tabs.remove(from);
+            tabs.insert(to, tab.clone());
+            let previous = to.checked_sub(1).map(|i| tabs[i].row.clone());
+            self.row.reorder_child_after(&tab.row, previous.as_ref());
+        }
+        self.active.set(active.and_then(|p| self.index_of(&p)));
+    }
+
+    /// Files that share a name get their folder's name in front.
+    fn update_titles(&self) {
+        let tabs = self.tabs.borrow();
+        let mut count: HashMap<String, usize> = HashMap::new();
+        for tab in tabs.iter() {
+            *count.entry(file_title(&tab.path)).or_default() += 1;
+        }
+        for tab in tabs.iter() {
+            let name = file_title(&tab.path);
+            let title = match tab.path.parent().and_then(Path::file_name) {
+                Some(dir) if count[&name] > 1 => format!("{}/{name}", dir.to_string_lossy()),
+                _ => name,
+            };
+            tab.label.set_label(&title);
+        }
+    }
+
+    /// Whether the "all open files" list is showing (it then owns the keys).
+    pub fn list_is_open(&self) -> bool {
+        self.list_button.popover().is_some_and(|p| p.is_visible())
+    }
+
+    /// Contents of the "all open files" popover: a filter field over a list.
+    fn fill_file_list(self: &Rc<Self>, popover: &gtk::Popover) {
+        let search = gtk::SearchEntry::new();
+        search.set_placeholder_text(Some("Filter open files"));
+        let list = gtk::ListBox::new();
+        list.set_selection_mode(gtk::SelectionMode::Browse);
+
+        let mut names = Vec::new();
+        for (i, tab) in self.tabs.borrow().iter().enumerate() {
+            let line = GtkBox::new(Orientation::Vertical, 0);
+            let name = Label::new(Some(&file_title(&tab.path)));
+            name.set_xalign(0.0);
+            name.set_ellipsize(pango::EllipsizeMode::Middle);
+            let folder = tab.path.parent().unwrap_or(&tab.path).display().to_string();
+            let folder = Label::new(Some(&folder));
+            folder.set_xalign(0.0);
+            folder.set_ellipsize(pango::EllipsizeMode::Start);
+            folder.set_max_width_chars(44);
+            folder.add_css_class("al-tab-list-folder");
+            line.append(&name);
+            line.append(&folder);
+            list.append(&line);
+            if Some(i) == self.active.get() {
+                list.select_row(list.row_at_index(i as i32).as_ref());
+            }
+            names.push(tab.path.to_string_lossy().to_lowercase());
+        }
+
+        let names = Rc::new(names);
+        let matches = {
+            let names = names.clone();
+            let search = search.clone();
+            Rc::new(move |i: usize| names[i].contains(&search.text().to_lowercase()))
+        };
+        {
+            let matches = matches.clone();
+            list.set_filter_func(move |row| matches(row.index() as usize));
+        }
+        {
+            let list = list.clone();
+            search.connect_search_changed(move |_| list.invalidate_filter());
+        }
+
+        {
+            let popover = popover.downgrade();
+            search.connect_stop_search(move |_| {
+                if let Some(popover) = popover.upgrade() {
+                    popover.popdown();
+                }
+            });
+        }
+
+        let choose = {
+            let weak = Rc::downgrade(self);
+            let popover = popover.downgrade();
+            Rc::new(move |index: usize| {
+                if let Some(popover) = popover.upgrade() {
+                    popover.popdown();
+                }
+                // After the popover has given focus back, so the document
+                // ends up with it.
+                let weak = weak.clone();
+                glib::idle_add_local_once(move || {
+                    if let Some(this) = weak.upgrade() {
+                        this.activate(index);
+                    }
+                });
+            })
+        };
+        {
+            let choose = choose.clone();
+            list.connect_row_activated(move |_, row| choose(row.index() as usize));
+        }
+        {
+            let count = names.len();
+            search.connect_activate(move |_| {
+                if let Some(index) = (0..count).find(|&i| matches(i)) {
+                    choose(index);
+                }
+            });
+        }
+
+        let scroller = ScrolledWindow::builder()
+            .child(&list)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .max_content_height(420)
+            .min_content_width(340)
+            .build();
+        let content = GtkBox::new(Orientation::Vertical, 6);
+        content.append(&search);
+        content.append(&scroller);
+        popover.set_child(Some(&content));
+        search.grab_focus();
     }
 
     fn index_of(&self, path: &Path) -> Option<usize> {
@@ -241,6 +437,7 @@ impl TabBar {
             tabs.remove(index)
         };
         self.row.remove(&tab.row);
+        self.update_titles();
         if let Some(f) = self.on_closed.borrow().as_ref() {
             f(&tab.path);
         }
@@ -248,7 +445,7 @@ impl TabBar {
         let remaining = self.tabs.borrow().len();
         if remaining == 0 {
             self.active.set(None);
-            self.scroller.set_visible(false);
+            self.bar.set_visible(false);
             if let Some(f) = self.on_all_closed.borrow().as_ref() {
                 f();
             }
@@ -277,7 +474,10 @@ impl TabBar {
 
     pub fn set_dirty(&self, path: &Path, dirty: bool) {
         if let Some(idx) = self.index_of(path) {
-            self.tabs.borrow()[idx].dot.set_visible(dirty);
+            // Opacity, not visibility: the tab keeps the same width.
+            self.tabs.borrow()[idx]
+                .dot
+                .set_opacity(if dirty { 1.0 } else { 0.0 });
         }
     }
 
@@ -307,8 +507,9 @@ impl TabBar {
     /// `active` is then activated (and therefore read from disk).
     pub fn restore(self: &Rc<Self>, paths: &[PathBuf], active: Option<usize>) {
         for p in paths {
-            self.open(p, false);
+            self.append(&canonicalize_best_effort(p));
         }
+        self.update_titles();
         if let Some(p) = active.and_then(|i| paths.get(i)) {
             self.activate_path(p);
         } else if !paths.is_empty() {
@@ -319,10 +520,6 @@ impl TabBar {
     // --- widget building ----------------------------------------------
 
     fn build_tab(self: &Rc<Self>, path: PathBuf) -> Rc<OpenTab> {
-        let title = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| path.display().to_string());
         let row = GtkBox::new(Orientation::Horizontal, 4);
         row.add_css_class("al-tab");
         row.set_tooltip_text(Some(&path.display().to_string()));
@@ -331,15 +528,16 @@ impl TabBar {
             .icon_name("media-record-symbolic")
             .pixel_size(6)
             .css_classes(["al-tab-dirty-dot"])
-            .visible(false)
+            .opacity(0.0)
             .build();
         let label = Label::builder()
-            .label(&title)
-            .halign(Align::Start)
+            .xalign(0.0)
             .css_classes(["al-tab-label"])
             .build();
-        label.set_ellipsize(pango::EllipsizeMode::End);
-        label.set_max_width_chars(22);
+        // Middle, so both the start of the name and the extension stay.
+        label.set_ellipsize(pango::EllipsizeMode::Middle);
+        label.set_width_chars(TITLE_CHARS);
+        label.set_max_width_chars(TITLE_CHARS);
 
         let close_btn = crate::widgets::IconButton::with_size(IconName::Close, 11);
         close_btn.set_css_classes(&["al-tab-close"]);
@@ -415,6 +613,7 @@ impl TabBar {
             loaded: Cell::new(false),
             row,
             dot,
+            label,
         })
     }
 
@@ -515,20 +714,28 @@ impl TabBar {
     /// Keep the active tab visible when there are more tabs than fit.
     fn scroll_into_view(&self, tab: &Rc<OpenTab>) {
         let scroller = self.scroller.clone();
-        let row = tab.row.clone();
-        glib::idle_add_local_once(move || {
-            if let Some(b) = row.compute_bounds(&scroller) {
-                let adj = scroller.hadjustment();
-                let (x, w) = (b.x() as f64, b.width() as f64);
-                let page = adj.page_size();
-                if x < 0.0 {
-                    adj.set_value(adj.value() + x);
-                } else if x + w > page {
-                    adj.set_value(adj.value() + (x + w - page));
-                }
+        let parent = self.row.clone();
+        // Wait until the tab has a size: at start-up and for a new tab the
+        // layout has not run yet.
+        tab.row.add_tick_callback(move |row, _| {
+            if row.width() == 0 {
+                return glib::ControlFlow::Continue;
             }
+            if let Some(b) = row.compute_bounds(&parent) {
+                let x = f64::from(b.x());
+                scroller
+                    .hadjustment()
+                    .clamp_page(x, x + f64::from(b.width()));
+            }
+            glib::ControlFlow::Break
         });
     }
+}
+
+fn file_title(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
 }
 
 /// Best-effort `std::fs::canonicalize`, so one file opened via two spellings

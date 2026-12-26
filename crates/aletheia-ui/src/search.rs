@@ -26,7 +26,8 @@
 ///   text) directly on both sides.
 ///
 /// Other:
-/// - `regex`: the query is a regular expression (boundary modes ignored).
+/// - `regex`: the query is a regular expression; `^` / `$` match at each line,
+///   and the boundary modes still apply to what it matches.
 /// - `any` (`All`): ignore the boundary modes and `regex`; a bare literal
 ///   substring search, so `hello` is found inside any junk around it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -107,9 +108,12 @@ impl Matcher {
         // case-insensitively and filter afterwards.
         let re = regex::RegexBuilder::new(&pattern)
             .case_insensitive(!opts.case_sensitive)
+            // `^` / `$` mean start / end of a line (CRLF files too).
+            .multi_line(regex_mode)
+            .crlf(regex_mode)
             .build()
             .map_err(|e| e.to_string())?;
-        let boundary = if opts.any || regex_mode {
+        let boundary = if opts.any {
             Boundary::None
         } else if opts.spaced {
             Boundary::Spaced
@@ -320,6 +324,27 @@ mod tests {
         let (out, n) = m.replace_all("a.b axb a.B", "$1").unwrap();
         assert_eq!((out.as_str(), n), ("$1 axb $1", 2));
         assert!(m.replace_all("nothing", "x").is_none());
+    }
+
+    #[test]
+    fn regex_anchors_work_on_every_line() {
+        let opts = SearchOptions {
+            regex: true,
+            ..Default::default()
+        };
+        let m = find_matches("ab\r\nab\nab", "^ab$", &opts).unwrap();
+        assert_eq!(m.len(), 3);
+    }
+
+    #[test]
+    fn whole_word_applies_to_regex() {
+        let opts = SearchOptions {
+            regex: true,
+            whole_word: true,
+            ..Default::default()
+        };
+        let m = find_matches("cat concat cot", "c.t", &opts).unwrap();
+        assert_eq!(m, vec![(0, 3), (11, 14)]);
     }
 
     #[test]

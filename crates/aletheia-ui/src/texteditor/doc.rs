@@ -202,6 +202,22 @@ pub struct Preview {
     pub active_tag: gtk::TextTag,
 }
 
+/// Nothing but whitespace (checked only for tiny buffers).
+fn is_blank(buffer: &gtk::TextBuffer) -> bool {
+    let (start, end) = buffer.bounds();
+    buffer.char_count() <= 256 && buffer.text(&start, &end, true).trim().is_empty()
+}
+
+/// `text` from its first line that has something on it; that line keeps its
+/// indentation.
+fn without_leading_blank_lines(text: &str) -> &str {
+    let lead = text.len() - text.trim_start().len();
+    match text[..lead].rfind('\n') {
+        Some(newline) => &text[newline + 1..],
+        None => text,
+    }
+}
+
 /// `true` for file names that get the rendered Markdown view.
 pub fn is_markdown_path(path: &Path) -> bool {
     path.extension()
@@ -483,7 +499,56 @@ impl Doc {
         });
         doc.wire_context_menu();
         doc.wire_clipboard_filter();
+        doc.wire_blank_lines();
         doc
+    }
+
+    /// Keep stray blank lines off the top when copying and pasting.
+    fn wire_blank_lines(&self) {
+        // Pasting into a document that holds nothing but blank lines replaces
+        // them: a "new" file often contains a newline, and clicking in it puts
+        // the caret on line 2.
+        self.view.connect_paste_clipboard(|view| {
+            let buffer = view.buffer();
+            if !view.is_editable() || !is_blank(&buffer) {
+                return;
+            }
+            view.stop_signal_emission_by_name("paste-clipboard");
+            let view = view.clone();
+            view.clipboard()
+                .read_text_async(gio::Cancellable::NONE, move |result| {
+                    let Ok(Some(text)) = result else {
+                        return;
+                    };
+                    let buffer = view.buffer();
+                    if !view.is_editable() || !is_blank(&buffer) {
+                        return;
+                    }
+                    let (mut start, mut end) = buffer.bounds();
+                    buffer.begin_user_action();
+                    buffer.delete(&mut start, &mut end);
+                    buffer.insert(&mut start, without_leading_blank_lines(&text));
+                    buffer.place_cursor(&start);
+                    buffer.end_user_action();
+                });
+        });
+
+        // The rendered view pads blocks with empty lines and zero-width
+        // spaces; neither belongs in what gets copied out of it.
+        if let Some(preview) = &self.preview {
+            preview.view.connect_copy_clipboard(|view| {
+                let buffer = view.buffer();
+                let Some((start, end)) = buffer.selection_bounds() else {
+                    return;
+                };
+                let text = buffer.text(&start, &end, false).replace('\u{200b}', "");
+                let text = without_leading_blank_lines(&text);
+                if !text.is_empty() {
+                    view.clipboard().set_text(text);
+                    view.stop_signal_emission_by_name("copy-clipboard");
+                }
+            });
+        }
     }
 
     /// `Ctrl+C` and the view's native right-click "Copy" item both end up

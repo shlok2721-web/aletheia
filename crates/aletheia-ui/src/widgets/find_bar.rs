@@ -38,6 +38,63 @@ struct Target {
     editable: bool,
 }
 
+/// A match inside a rendered table cell. Tables are child widgets, so their
+/// text is not in the buffer and has to be searched label by label.
+struct CellHit {
+    /// Position in the overall (buffer + cells) match order.
+    index: usize,
+    /// Buffer offset of the table's child anchor.
+    offset: i32,
+    label: gtk::Label,
+    /// Byte range within the label's text.
+    bytes: (usize, usize),
+}
+
+/// The table cell labels anchored at or below `widget`, in reading order.
+fn cell_labels(widget: &gtk::Widget, out: &mut Vec<gtk::Label>) {
+    if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+        if label.has_css_class("al-tc") {
+            out.push(label.clone());
+        }
+        return;
+    }
+    let mut child = widget.first_child();
+    while let Some(c) = child {
+        cell_labels(&c, out);
+        child = c.next_sibling();
+    }
+}
+
+fn background(rgb: (u16, u16, u16), bytes: (usize, usize)) -> gtk::pango::AttrColor {
+    let mut attr = gtk::pango::AttrColor::new_background(rgb.0 * 257, rgb.1 * 257, rgb.2 * 257);
+    attr.set_start_index(bytes.0 as u32);
+    attr.set_end_index(bytes.1 as u32);
+    attr
+}
+
+/// Replace characters `s..e` with `text` as part of the current user action.
+/// If the old text was hidden from the clipboard, the new text stays hidden.
+fn replace_range(buffer: &gtk::TextBuffer, s: i32, e: i32, text: &str) {
+    let hidden = buffer.tag_table().lookup("al-te-hidden");
+    let mut start = buffer.iter_at_offset(s);
+    let mut end = buffer.iter_at_offset(e);
+    let was_hidden = hidden.as_ref().is_some_and(|t| start.has_tag(t));
+    buffer.delete(&mut start, &mut end);
+    buffer.insert(&mut start, text);
+    if let (true, Some(tag)) = (was_hidden, hidden) {
+        buffer.apply_tag(&tag, &buffer.iter_at_offset(s), &start);
+    }
+}
+
+/// Does `start..end` contain any text hidden from the clipboard?
+fn has_hidden_text(buffer: &gtk::TextBuffer, start: &gtk::TextIter, end: &gtk::TextIter) -> bool {
+    let Some(tag) = buffer.tag_table().lookup("al-te-hidden") else {
+        return false;
+    };
+    let mut next = *start;
+    start.has_tag(&tag) || (next.forward_to_tag_toggle(Some(&tag)) && next < *end)
+}
+
 struct Inner {
     root: gtk::Box,
     find_entry: gtk::SearchEntry,
@@ -62,7 +119,14 @@ struct Inner {
 
     target: RefCell<Option<Target>>,
     matches: RefCell<Vec<search::Match>>,
+    /// Matches in rendered table cells (see [`CellHit`]).
+    cells: RefCell<Vec<CellHit>>,
     active: Cell<usize>,
+    /// Query and options the stored matches were computed from.
+    searched: RefCell<Option<(String, SearchOptions)>>,
+    /// The buffer changed since then, so the stored offsets can't be trusted.
+    stale: Cell<bool>,
+    change_hooks: RefCell<Vec<(gtk::TextBuffer, glib::SignalHandlerId)>>,
     /// Scroll hooks of the current target's view: matches are only ever
     /// tagged inside the visible area, and repainted as it moves.
     scroll_hooks: RefCell<Vec<(gtk::Adjustment, glib::SignalHandlerId)>>,
@@ -241,7 +305,11 @@ impl FindBar {
                 replace_all_btn,
                 target: RefCell::new(None),
                 matches: RefCell::new(Vec::new()),
+                cells: RefCell::new(Vec::new()),
                 active: Cell::new(0),
+                searched: RefCell::new(None),
+                stale: Cell::new(false),
+                change_hooks: RefCell::new(Vec::new()),
                 scroll_hooks: RefCell::new(Vec::new()),
                 deferred: Cell::new(false),
                 deferred_handler: RefCell::new(None),
@@ -283,9 +351,38 @@ impl FindBar {
         });
         self.apply_editable(editable);
         self.hook_scrolling(view);
+        self.hook_changes(buffer);
         if self.is_open() {
             self.refresh();
         }
+    }
+
+    /// Note edits to the target (typing, undo, progressive loading or
+    /// rendering) so that old match offsets are never navigated or replaced.
+    fn hook_changes(&self, buffer: &gtk::TextBuffer) {
+        for (old, id) in self.inner.change_hooks.borrow_mut().drain(..) {
+            old.disconnect(id);
+        }
+        self.inner.stale.set(true);
+        // `insert-text` / `delete-range`, not `changed`: they run before any
+        // `changed` handler that calls `refresh_if_open`, whatever the order
+        // the handlers were connected in.
+        let weak = Rc::downgrade(&self.inner);
+        let inserted = buffer.connect_insert_text(move |_, _, _| {
+            if let Some(inner) = weak.upgrade() {
+                inner.stale.set(true);
+            }
+        });
+        let weak = Rc::downgrade(&self.inner);
+        let deleted = buffer.connect_delete_range(move |_, _, _| {
+            if let Some(inner) = weak.upgrade() {
+                inner.stale.set(true);
+            }
+        });
+        self.inner
+            .change_hooks
+            .borrow_mut()
+            .extend([(buffer.clone(), inserted), (buffer.clone(), deleted)]);
     }
 
     /// Repaint the visible matches whenever the target view scrolls or
@@ -451,6 +548,8 @@ impl FindBar {
         self.inner.guard.set(true);
         self.clear_highlights();
         self.inner.matches.borrow_mut().clear();
+        self.inner.cells.borrow_mut().clear();
+        self.inner.stale.set(true);
         self.inner.root.set_visible(false);
         self.inner.guard.set(false);
     }
@@ -476,10 +575,60 @@ impl FindBar {
         }
         self.inner.painted.set((0, 0));
         self.inner.painted_active.set((0, 0));
+        for hit in self.inner.cells.borrow().iter() {
+            hit.label.set_attributes(None);
+        }
+    }
+
+    fn total(&self) -> usize {
+        self.inner.matches.borrow().len() + self.inner.cells.borrow().len()
+    }
+
+    /// Whether the stored matches still belong to what is in the query field.
+    fn query_unchanged(&self) -> bool {
+        self.inner.searched.borrow().as_ref().is_some_and(|(q, o)| {
+            q == self.inner.find_entry.text().as_str() && *o == self.options()
+        })
+    }
+
+    fn is_current(&self) -> bool {
+        !self.inner.stale.get() && self.query_unchanged()
+    }
+
+    /// Buffer offset of match number `index`.
+    fn offset_of(&self, index: usize) -> Option<i32> {
+        let cells = self.inner.cells.borrow();
+        let k = cells.partition_point(|c| c.index < index);
+        match cells.get(k) {
+            Some(c) if c.index == index => Some(c.offset),
+            _ => self.inner.matches.borrow().get(index - k).map(|m| m.0),
+        }
+    }
+
+    /// Number of the first match at or after buffer offset `offset`.
+    fn index_at(&self, offset: i32) -> usize {
+        let text = self
+            .inner
+            .matches
+            .borrow()
+            .partition_point(|m| m.0 < offset);
+        let cells = self
+            .inner
+            .cells
+            .borrow()
+            .partition_point(|c| c.offset < offset);
+        text + cells
     }
 
     fn refresh(&self) {
+        self.refresh_from(None);
+    }
+
+    /// Search again and go to the first match at/after `anchor` (default: the
+    /// caret, or the top of the screen in a read-only rendered view).
+    fn refresh_from(&self, anchor: Option<i32>) {
         self.clear_highlights();
+        self.inner.cells.borrow_mut().clear();
         let query = self.inner.find_entry.text().to_string();
         let Some(target) = self.inner.target.borrow().clone() else {
             self.inner.matches.borrow_mut().clear();
@@ -496,34 +645,111 @@ impl FindBar {
             &target.buffer.end_iter(),
             false,
         );
-        let found = search::find_matches(text.as_str(), &query, &self.options());
-        drop(text);
-        match found {
+        let options = self.options();
+        *self.inner.searched.borrow_mut() = Some((query.clone(), options));
+        self.inner.stale.set(false);
+        match search::find_matches(text.as_str(), &query, &options) {
             Ok(matches) => {
-                let empty = matches.is_empty();
-                // Start at the first match at/after the caret (wrapping), so
-                // the view doesn't jump to the top of the file for nothing.
-                let cursor = target.buffer.cursor_position();
-                let mut first = matches.partition_point(|m| m.0 < cursor);
-                if first >= matches.len() {
-                    first = 0;
-                }
+                let cells = self.find_in_cells(&target, text.as_str(), &query, &options, &matches);
                 self.inner.matches.replace(matches);
-                self.inner.active.set(first);
-                if empty {
+                self.inner.cells.replace(cells);
+                let total = self.total();
+                if total == 0 {
                     self.inner.count_label.set_label(if query.is_empty() {
                         ""
                     } else {
                         "0 matches"
                     });
-                } else {
-                    self.focus_match(first);
+                    return;
                 }
+                // Start near where the reader is (wrapping), so the view
+                // doesn't jump to the top of the file for nothing.
+                let anchor = anchor.unwrap_or_else(|| {
+                    if target.editable {
+                        target.buffer.cursor_position()
+                    } else {
+                        let top = target.view.visible_rect().y();
+                        target.view.line_at_y(top).0.offset()
+                    }
+                });
+                let mut first = self.index_at(anchor);
+                if first >= total {
+                    first = 0;
+                }
+                self.inner.active.set(first);
+                self.focus_match(first);
             }
             Err(_) => {
                 self.inner.matches.borrow_mut().clear();
                 self.inner.count_label.set_label("Invalid pattern");
             }
+        }
+    }
+
+    /// Search the table cells anchored in the buffer. `text` is the buffer
+    /// slice and `matches` the hits already found in it.
+    fn find_in_cells(
+        &self,
+        target: &Target,
+        text: &str,
+        query: &str,
+        options: &SearchOptions,
+        matches: &[search::Match],
+    ) -> Vec<CellHit> {
+        let mut hits: Vec<CellHit> = Vec::new();
+        if query.is_empty() {
+            return hits;
+        }
+        let Ok(matcher) = search::Matcher::new(query, options) else {
+            return hits;
+        };
+        for (offset, ch) in text.chars().enumerate() {
+            if ch != '\u{fffc}' {
+                continue;
+            }
+            let offset = offset as i32;
+            let Some(anchor) = target.buffer.iter_at_offset(offset).child_anchor() else {
+                continue;
+            };
+            let mut labels = Vec::new();
+            for widget in anchor.widgets().iter() {
+                cell_labels(widget, &mut labels);
+            }
+            let before = matches.partition_point(|m| m.0 < offset);
+            for label in labels {
+                matcher.each(label.text().as_str(), |s, e| {
+                    hits.push(CellHit {
+                        index: before + hits.len(),
+                        offset,
+                        label: label.clone(),
+                        bytes: (s, e),
+                    });
+                    hits.len() < search::MAX_MATCHES
+                });
+            }
+        }
+        hits
+    }
+
+    /// Highlight the cell matches, the active one brighter.
+    fn paint_cells(&self) {
+        let cells = self.inner.cells.borrow();
+        let active = self.inner.active.get();
+        // Hits of one label are next to each other.
+        let mut i = 0;
+        while i < cells.len() {
+            let label = &cells[i].label;
+            let attrs = gtk::pango::AttrList::new();
+            while i < cells.len() && cells[i].label == *label {
+                let colour = if cells[i].index == active {
+                    (0x80, 0x65, 0x2a)
+                } else {
+                    (0x4a, 0x42, 0x26)
+                };
+                attrs.insert(background(colour, cells[i].bytes));
+                i += 1;
+            }
+            label.set_attributes(Some(&attrs));
         }
     }
 
@@ -546,8 +772,15 @@ impl FindBar {
             let (a, b) = (t.buffer.iter_at_offset(q0), t.buffer.iter_at_offset(q1));
             t.buffer.remove_tag(&t.active_tag, &a, &b);
         }
-        if !self.is_open() {
+        if !self.is_open() || self.inner.stale.get() {
             return;
+        }
+        // Tags created later (syntax colouring, hidden text, rendered
+        // styles) outrank older ones and would paint over the highlight.
+        let n = t.buffer.tag_table().size();
+        if t.active_tag.priority() != n - 1 || t.match_tag.priority() != n - 2 {
+            t.match_tag.set_priority(n - 1);
+            t.active_tag.set_priority(n - 1);
         }
         let matches = self.inner.matches.borrow();
         if matches.is_empty() {
@@ -555,10 +788,24 @@ impl FindBar {
         }
         let rect = t.view.visible_rect();
         if rect.height() > 1 {
-            let top = t.view.iter_at_location(rect.x(), rect.y());
-            let bottom = t.view.iter_at_location(rect.x(), rect.y() + rect.height());
-            let lo = top.map(|i| i.offset()).unwrap_or(0);
-            let hi = bottom.map(|i| i.offset()).unwrap_or(i32::MAX);
+            // `iter_at_location` is `None` beside or below the text: fall
+            // back to the whole first / last line.
+            let bottom_y = rect.y() + rect.height();
+            let top = t
+                .view
+                .iter_at_location(rect.x(), rect.y())
+                .unwrap_or_else(|| t.view.line_at_y(rect.y()).0);
+            let bottom = t
+                .view
+                .iter_at_location(rect.x() + rect.width(), bottom_y)
+                .unwrap_or_else(|| {
+                    let mut it = t.view.line_at_y(bottom_y).0;
+                    if !it.ends_line() {
+                        it.forward_to_line_end();
+                    }
+                    it
+                });
+            let (lo, hi) = (top.offset(), bottom.offset());
             // `matches` is sorted: binary-search the first one on screen.
             let first = matches.partition_point(|m| m.1 <= lo);
             let (mut lo_p, mut hi_p) = (i32::MAX, 0);
@@ -572,7 +819,14 @@ impl FindBar {
                 self.inner.painted.set((lo_p, hi_p));
             }
         }
-        if let Some((s, e)) = matches.get(self.inner.active.get()) {
+        // The active match, unless it is in a table cell.
+        let index = self.inner.active.get();
+        let cells = self.inner.cells.borrow();
+        let k = cells.partition_point(|c| c.index < index);
+        if cells.get(k).is_some_and(|c| c.index == index) {
+            return;
+        }
+        if let Some((s, e)) = matches.get(index - k) {
             let (a, b) = (t.buffer.iter_at_offset(*s), t.buffer.iter_at_offset(*e));
             t.buffer.apply_tag(&t.active_tag, &a, &b);
             self.inner.painted_active.set((*s, *e));
@@ -580,23 +834,34 @@ impl FindBar {
     }
 
     fn focus_match(&self, index: usize) {
-        let Some((s, e)) = self.inner.matches.borrow().get(index).copied() else {
+        let Some(offset) = self.offset_of(index) else {
             return;
         };
         let Some(target) = self.inner.target.borrow().clone() else {
             return;
         };
-        let _ = e;
-        let mut start = target.buffer.iter_at_offset(s);
-        // Only move the view when the match is not already on screen.
+        let start = target.buffer.iter_at_offset(offset);
         let loc = target.view.iter_location(&start);
         let vis = target.view.visible_rect();
-        if vis.height() <= 1 || loc.y() < vis.y() || loc.y() + loc.height() > vis.y() + vis.height()
-        {
-            target.view.scroll_to_iter(&mut start, 0.1, true, 0.5, 0.3);
-        }
+        let seen = vis.height() > 1
+            && loc.y() >= vis.y()
+            && loc.y() + loc.height() <= vis.y() + vis.height();
+        // Scrolling to a *mark* waits for line heights to be computed;
+        // `scroll_to_iter` can land in the wrong place in a long document.
+        let mark = match target.buffer.mark("al-find-position") {
+            Some(mark) => {
+                target.buffer.move_mark(&mark, &start);
+                mark
+            }
+            None => target
+                .buffer
+                .create_mark(Some("al-find-position"), &start, true),
+        };
+        target.view.scroll_to_mark(&mark, 0.05, !seen, 0.0, 0.3);
         self.paint_visible();
-        let total = self.inner.matches.borrow().len();
+        self.paint_cells();
+        self.reveal_cell(index, &target.view);
+        let total = self.total();
         let plus = if total >= search::MAX_MATCHES {
             "+"
         } else {
@@ -607,9 +872,59 @@ impl FindBar {
             .set_label(&format!("{} of {total}{plus}", index + 1));
     }
 
+    /// A tall or wide table can be on screen while the matching cell is not:
+    /// scroll on to the cell itself once the table has been placed.
+    fn reveal_cell(&self, index: usize, view: &gtk::TextView) {
+        let label = {
+            let cells = self.inner.cells.borrow();
+            let k = cells.partition_point(|c| c.index < index);
+            match cells.get(k) {
+                Some(c) if c.index == index => c.label.clone(),
+                _ => return,
+            }
+        };
+        let view = view.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(60), move || {
+            if let (Some(bounds), Some(adj)) = (label.compute_bounds(&view), view.vadjustment()) {
+                let (y, h) = (f64::from(bounds.y()), f64::from(bounds.height()));
+                let page = f64::from(view.height());
+                if y < 0.0 || y + h > page {
+                    adj.set_value(adj.value() + y - page * 0.3);
+                }
+            }
+            // Wide tables scroll sideways inside their own frame.
+            let frame = label
+                .ancestor(gtk::ScrolledWindow::static_type())
+                .and_then(|w| w.downcast::<gtk::ScrolledWindow>().ok());
+            if let Some(frame) = frame {
+                let adj = frame.hadjustment();
+                if let Some(bounds) = label.compute_bounds(&frame) {
+                    let x = adj.value() + f64::from(bounds.x());
+                    adj.clamp_page(x, x + f64::from(bounds.width()));
+                }
+            }
+        });
+    }
+
     fn navigate(&self, delta: isize) {
-        let total = self.inner.matches.borrow().len();
-        if total == 0 {
+        // The search field reports typing with a short delay, so Enter can
+        // arrive first: show the first result of the new query.
+        if !self.query_unchanged() {
+            self.refresh();
+            return;
+        }
+        let mut delta = delta;
+        if self.inner.stale.get() {
+            // Same query, changed text: search again from the same place.
+            let old = self.offset_of(self.inner.active.get());
+            self.refresh_from(old);
+            // If that match is gone we have already moved forward.
+            if delta > 0 && self.offset_of(self.inner.active.get()) != old {
+                delta = 0;
+            }
+        }
+        let total = self.total();
+        if total == 0 || delta == 0 {
             return;
         }
         let current = self.inner.active.get() as isize;
@@ -625,6 +940,11 @@ impl FindBar {
         if !target.editable {
             return;
         }
+        // Out of date: show what would be replaced before replacing it.
+        if !self.is_current() {
+            self.refresh();
+            return;
+        }
         let idx = self.inner.active.get();
         let Some((s, e)) = self.inner.matches.borrow().get(idx).copied() else {
             return;
@@ -632,26 +952,12 @@ impl FindBar {
         let replacement = self.inner.replace_entry.text().to_string();
         self.inner.guard.set(true);
         target.buffer.begin_user_action();
-        let mut start = target.buffer.iter_at_offset(s);
-        let mut end = target.buffer.iter_at_offset(e);
-        target.buffer.delete(&mut start, &mut end);
-        target.buffer.insert(&mut start, &replacement);
+        replace_range(&target.buffer, s, e, &replacement);
         target.buffer.end_user_action();
         self.inner.guard.set(false);
-        self.refresh();
-        // Land on whichever match now sits at/after the replaced text,
-        // so repeatedly pressing Replace walks forward through the note.
-        let next_idx = self
-            .inner
-            .matches
-            .borrow()
-            .iter()
-            .position(|(ms, _)| *ms >= s)
-            .unwrap_or(0);
-        if !self.inner.matches.borrow().is_empty() {
-            self.inner.active.set(next_idx);
-            self.focus_match(next_idx);
-        }
+        // Continue *after* the inserted text, so replacing `a` with `aa`
+        // doesn't keep hitting its own output.
+        self.refresh_from(Some(s + replacement.chars().count() as i32));
     }
 
     /// One pass, one edit: the new text for the span from the first to the
@@ -674,6 +980,9 @@ impl FindBar {
                 );
             }
             return;
+        }
+        if !self.is_current() {
+            self.refresh();
         }
         let matches = self.inner.matches.borrow().clone();
         let (Some(&(first, _)), Some(&(_, last))) = (matches.first(), matches.last()) else {
@@ -705,8 +1014,16 @@ impl FindBar {
 
         self.inner.guard.set(true);
         target.buffer.begin_user_action();
-        target.buffer.delete(&mut start, &mut end);
-        target.buffer.insert(&mut start, &out);
+        if has_hidden_text(&target.buffer, &start, &end) {
+            // Swapping the whole span would un-hide hidden text between the
+            // matches: edit match by match, last first so offsets hold.
+            for (s, e) in matches.iter().rev() {
+                replace_range(&target.buffer, *s, *e, &replacement);
+            }
+        } else {
+            target.buffer.delete(&mut start, &mut end);
+            target.buffer.insert(&mut start, &out);
+        }
         target.buffer.end_user_action();
         self.inner.guard.set(false);
         self.refresh();
@@ -731,6 +1048,27 @@ impl FindBar {
             let other = b.clone();
             a.connect_toggled(move |btn| {
                 if btn.is_active() && other.is_active() {
+                    other.set_active(false);
+                }
+            });
+        }
+
+        // `All` overrides W / WW / regex, so they can't be lit together: a
+        // button that looks on but does nothing reads as broken search.
+        for other in [
+            &self.inner.word_btn,
+            &self.inner.spaced_btn,
+            &self.inner.regex_btn,
+        ] {
+            let any = self.inner.any_btn.clone();
+            other.connect_toggled(move |btn| {
+                if btn.is_active() {
+                    any.set_active(false);
+                }
+            });
+            let other = other.clone();
+            self.inner.any_btn.connect_toggled(move |btn| {
+                if btn.is_active() {
                     other.set_active(false);
                 }
             });
@@ -841,9 +1179,23 @@ impl FindBar {
         let focus = gtk::EventControllerFocus::new();
         let this = self.clone();
         focus.connect_leave(move |_| {
-            if !this.inner.guard.get() {
-                this.close();
+            if this.inner.guard.get() {
+                return;
             }
+            // Switching to another window also "leaves". Look again once
+            // focus has settled, and close only if it moved elsewhere in
+            // this window.
+            let this = this.clone();
+            glib::idle_add_local_once(move || {
+                let root = &this.inner.root;
+                let focused = root
+                    .root()
+                    .and_then(|r| r.downcast::<gtk::Window>().ok())
+                    .and_then(|w| gtk::prelude::GtkWindowExt::focus(&w));
+                if !focused.is_some_and(|f| f.is_ancestor(root)) {
+                    this.close();
+                }
+            });
         });
         self.inner.root.add_controller(focus);
     }
